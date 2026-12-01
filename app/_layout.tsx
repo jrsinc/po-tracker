@@ -3,7 +3,8 @@ import type { Href } from 'expo-router';
 import { HeaderBack } from '../src/components/HeaderBack';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
+import { TopNav } from '../src/components/TopNav';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../src/auth/AuthProvider';
 import { useTheme } from '../src/components/theme';
@@ -107,27 +108,33 @@ function Root() {
   return (
     <ServicesProvider services={services}>
       <StatusBar style={t.dark ? 'light' : 'dark'} />
-      <Stack
-        screenOptions={{
-          headerStyle: { backgroundColor: t.card },
-          headerTintColor: t.primary,
-          headerTitleStyle: { color: t.text },
-          contentStyle: { backgroundColor: t.bg },
-        }}
-      >
-        <Stack.Screen name="(app)" options={{ headerShown: false }} />
-        <Stack.Screen name="po/new" options={{ title: 'New PO', presentation: 'modal', headerLeft: () => <HeaderBack close fallback="/" /> }} />
-        <Stack.Screen name="po/[id]/index" options={{ title: 'PO', headerLeft: () => <HeaderBack fallback="/" /> }} />
-        <Stack.Screen name="po/[id]/edit" options={{ title: 'Edit PO', presentation: 'modal', headerLeft: () => <HeaderBack close fallback={poHref} /> }} />
-        <Stack.Screen name="po/[id]/documents" options={{ title: 'Documents', headerLeft: () => <HeaderBack fallback={poHref} /> }} />
-        <Stack.Screen name="report/[id]" options={{ title: 'Report', headerLeft: () => <HeaderBack fallback="/reports" /> }} />
-        <Stack.Screen name="report/edit" options={{ title: 'Report', presentation: 'modal', headerLeft: () => <HeaderBack close fallback="/reports" /> }} />
-        <Stack.Screen name="alert/edit" options={{ title: 'Alert', presentation: 'modal', headerLeft: () => <HeaderBack close fallback="/alerts" /> }} />
-        <Stack.Screen name="tools/rename-folders" options={{ title: 'Rename document folders', headerLeft: () => <HeaderBack fallback="/settings" /> }} />
-        <Stack.Screen name="conflict/[outboxId]" options={{ title: 'Resolve conflict', headerLeft: () => <HeaderBack fallback="/sync" /> }} />
-        <Stack.Screen name="sign-in" options={{ headerShown: false }} />
-        <Stack.Screen name="auth" options={{ headerShown: false }} />
-      </Stack>
+      {/* Web: main menu at the top of every page (phones keep the bottom tab bar). */}
+      <View style={{ flex: 1, backgroundColor: t.bg }}>
+        {signedIn && Platform.OS === 'web' ? <TopNav /> : null}
+        <View style={{ flex: 1 }}>
+          <Stack
+            screenOptions={{
+              headerStyle: { backgroundColor: t.card },
+              headerTintColor: t.primary,
+              headerTitleStyle: { color: t.text },
+              contentStyle: { backgroundColor: t.bg },
+            }}
+          >
+            <Stack.Screen name="(app)" options={{ headerShown: false }} />
+            <Stack.Screen name="po/new" options={{ title: 'New PO', presentation: 'modal', headerLeft: () => <HeaderBack close fallback="/" /> }} />
+            <Stack.Screen name="po/[id]/index" options={{ title: 'PO', headerLeft: () => <HeaderBack fallback="/" /> }} />
+            <Stack.Screen name="po/[id]/edit" options={{ title: 'Edit PO', presentation: 'modal', headerLeft: () => <HeaderBack close fallback={poHref} /> }} />
+            <Stack.Screen name="po/[id]/documents" options={{ title: 'Documents', headerLeft: () => <HeaderBack fallback={poHref} /> }} />
+            <Stack.Screen name="report/[id]" options={{ title: 'Report', headerLeft: () => <HeaderBack fallback="/reports" /> }} />
+            <Stack.Screen name="report/edit" options={{ title: 'Report', presentation: 'modal', headerLeft: () => <HeaderBack close fallback="/reports" /> }} />
+            <Stack.Screen name="alert/edit" options={{ title: 'Alert', presentation: 'modal', headerLeft: () => <HeaderBack close fallback="/alerts" /> }} />
+            <Stack.Screen name="tools/rename-folders" options={{ title: 'Rename document folders', headerLeft: () => <HeaderBack fallback="/settings" /> }} />
+            <Stack.Screen name="conflict/[outboxId]" options={{ title: 'Resolve conflict', headerLeft: () => <HeaderBack fallback="/sync" /> }} />
+            <Stack.Screen name="sign-in" options={{ headerShown: false }} />
+            <Stack.Screen name="auth" options={{ headerShown: false }} />
+          </Stack>
+        </View>
+      </View>
       {/* Route guard: signed-out users only see sign-in (and the sign-in callback). */}
       <AuthGuard signedIn={signedIn} />
     </ServicesProvider>

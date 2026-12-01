@@ -198,7 +198,15 @@ Build static files for hosting:
 npm run export:web
 ```
 
-This writes a static site to `dist/`. Host it on any static web host, for example
+This writes a static site to `dist/`. Always build with `npm run export:web` (not plain
+`npx expo export`): it also moves the icon fonts out of `dist/assets/node_modules`, which
+**Cloudflare Pages does not upload** (icons would show as empty boxes). Deploy to Cloudflare Pages:
+
+```bash
+npx wrangler pages deploy dist
+```
+
+Or host it on any other static web host, for example
 **Azure Static Web Apps** (in the same Microsoft tenant), or **EAS Hosting**:
 
 ```bash

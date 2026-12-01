@@ -56,7 +56,7 @@
     "test:watch": "jest --watch",
     "typecheck": "tsc --noEmit",
     "lint": "expo lint",
-    "export:web": "expo export --platform web",
+    "export:web": "expo export --platform web && node scripts/fix-web-assets.mjs dist",
     "postinstall": "node scripts/copy-sqljs-wasm.js",
     "alerts:package": "node scripts/package-alerts.mjs"
   },

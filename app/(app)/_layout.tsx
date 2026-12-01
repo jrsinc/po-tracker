@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs } from 'expo-router';
+import { Platform } from 'react-native';
 import { useTheme } from '../../src/components/theme';
 import { useSyncStatus } from '../../src/hooks/services';
 
@@ -14,7 +15,8 @@ export default function AppTabs() {
       screenOptions={{
         headerStyle: { backgroundColor: t.card },
         headerTitleStyle: { color: t.text },
-        tabBarStyle: { backgroundColor: t.card, borderTopColor: t.border },
+        // Web shows the menu at the top instead (TopNav in app/_layout.tsx).
+        tabBarStyle: Platform.OS === 'web' ? { display: 'none' } : { backgroundColor: t.card, borderTopColor: t.border },
         tabBarActiveTintColor: t.primary,
         tabBarInactiveTintColor: t.muted,
         sceneStyle: { backgroundColor: t.bg },
