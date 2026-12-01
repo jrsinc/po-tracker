@@ -144,7 +144,8 @@ export const EditableRow = memo(function EditableRow({
           );
         }
         return (
-          <Txt key={d.name} size={13} numberOfLines={2} color={value ? t.text : t.muted} style={[s.cell, { width }]}>
+          // Full value, wrapped: the row grows to fit long text (remarks, product names).
+          <Txt key={d.name} size={13} color={value ? t.text : t.muted} style={[s.cell, { width }]}>
             {value || '—'}
           </Txt>
         );
