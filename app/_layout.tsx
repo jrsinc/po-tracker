@@ -1,4 +1,6 @@
 import { Stack, useRouter, useSegments } from 'expo-router';
+import type { Href } from 'expo-router';
+import { HeaderBack } from '../src/components/HeaderBack';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
@@ -13,6 +15,9 @@ import { getServices, type AppServices } from '../src/services/appServices';
 import { startSyncCoordinator } from '../src/services/coordinator';
 // Importing this module also defines the background sync task at start-up (no-op on web).
 import { registerBackgroundSync } from '../src/services/backgroundTask';
+
+/** Back to the PO when its sub-screen was opened directly. */
+const poHref = (p: Record<string, string | string[]>): Href => ({ pathname: '/po/[id]', params: { id: String(p.id ?? '') } });
 
 export default function RootLayout() {
   return (
@@ -111,15 +116,15 @@ function Root() {
         }}
       >
         <Stack.Screen name="(app)" options={{ headerShown: false }} />
-        <Stack.Screen name="po/new" options={{ title: 'New PO', presentation: 'modal' }} />
-        <Stack.Screen name="po/[id]/index" options={{ title: 'PO' }} />
-        <Stack.Screen name="po/[id]/edit" options={{ title: 'Edit PO', presentation: 'modal' }} />
-        <Stack.Screen name="po/[id]/documents" options={{ title: 'Documents' }} />
-        <Stack.Screen name="report/[id]" options={{ title: 'Report' }} />
-        <Stack.Screen name="report/edit" options={{ title: 'Report', presentation: 'modal' }} />
-        <Stack.Screen name="alert/edit" options={{ title: 'Alert', presentation: 'modal' }} />
-        <Stack.Screen name="tools/rename-folders" options={{ title: 'Rename document folders' }} />
-        <Stack.Screen name="conflict/[outboxId]" options={{ title: 'Resolve conflict' }} />
+        <Stack.Screen name="po/new" options={{ title: 'New PO', presentation: 'modal', headerLeft: () => <HeaderBack close fallback="/" /> }} />
+        <Stack.Screen name="po/[id]/index" options={{ title: 'PO', headerLeft: () => <HeaderBack fallback="/" /> }} />
+        <Stack.Screen name="po/[id]/edit" options={{ title: 'Edit PO', presentation: 'modal', headerLeft: () => <HeaderBack close fallback={poHref} /> }} />
+        <Stack.Screen name="po/[id]/documents" options={{ title: 'Documents', headerLeft: () => <HeaderBack fallback={poHref} /> }} />
+        <Stack.Screen name="report/[id]" options={{ title: 'Report', headerLeft: () => <HeaderBack fallback="/reports" /> }} />
+        <Stack.Screen name="report/edit" options={{ title: 'Report', presentation: 'modal', headerLeft: () => <HeaderBack close fallback="/reports" /> }} />
+        <Stack.Screen name="alert/edit" options={{ title: 'Alert', presentation: 'modal', headerLeft: () => <HeaderBack close fallback="/alerts" /> }} />
+        <Stack.Screen name="tools/rename-folders" options={{ title: 'Rename document folders', headerLeft: () => <HeaderBack fallback="/settings" /> }} />
+        <Stack.Screen name="conflict/[outboxId]" options={{ title: 'Resolve conflict', headerLeft: () => <HeaderBack fallback="/sync" /> }} />
         <Stack.Screen name="sign-in" options={{ headerShown: false }} />
         <Stack.Screen name="auth" options={{ headerShown: false }} />
       </Stack>
