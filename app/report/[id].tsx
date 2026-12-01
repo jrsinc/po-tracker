@@ -12,11 +12,10 @@ import type { LocalItem } from '../../src/db/repositories/items';
 import { useAsync, useDataVersion, useServices } from '../../src/hooks/services';
 import { exportCsv } from '../../src/reports/exportCsv';
 import { exportFileName, reportHtml, reportXlsx } from '../../src/reports/reportExport';
-import { groupReport, newReportId, reportCsv, runReport, type Report, type ReportGroup } from '../../src/reports/reports';
+import { describeReport, groupReport, newReportId, reportCsv, runReport, type Report, type ReportGroup } from '../../src/reports/reports';
 import { printReport, saveFile, XLSX_MIME } from '../../src/reports/saveFile';
 import { useReports } from '../../src/reports/useReports';
 import type { FieldDef } from '../../src/schema/columnMapper';
-import { describeConditions } from '../../src/schema/conditions';
 import { afterLocalChange } from '../../src/services/coordinator';
 
 /** Read-only identity columns at the left of every report table. */
@@ -96,7 +95,7 @@ export default function ReportScreen() {
     ...editDefs.map((d) => ({ def: d, width: editWidth(d) })),
   ].map((c) => ({ ...c, width: editCellWidth(c) }));
   const tableWidth = ROW_SERIAL_W + columns.reduce((n, c) => n + c.width, 0) + ROW_ACTIONS_W + 2 * spacing.md + 2 * spacing.lg;
-  const summary = describeConditions(report.conditions, schema, ctx);
+  const summary = describeReport(report, schema, ctx);
 
   /** Exports follow the account-manager filter when one is picked. */
   const exportRows = only ? (groups.find((g) => g.key === only)?.rows ?? []) : rows;

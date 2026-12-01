@@ -5,7 +5,7 @@ import { ColumnPickerModal } from '../../src/components/ColumnPickerModal';
 import { ConditionsModal } from '../../src/components/ConditionsModal';
 import { PickerModal } from '../../src/components/PickerModal';
 import { spacing, useTheme } from '../../src/components/theme';
-import { Banner, Button, Card, EmptyState, LoadingState, SectionHeader, Txt } from '../../src/components/ui';
+import { Banner, Button, Card, Chip, EmptyState, LoadingState, SectionHeader, Txt } from '../../src/components/ui';
 import { newReportId, type Report } from '../../src/reports/reports';
 import { useReports } from '../../src/reports/useReports';
 import { describeConditions, EMPTY_CONDITIONS, isComplete, type ConditionSet } from '../../src/schema/conditions';
@@ -32,6 +32,7 @@ function Editor({ existing }: { existing?: Report }) {
   const [conditions, setConditions] = useState<ConditionSet>(existing?.conditions ?? EMPTY_CONDITIONS);
   const [columns, setColumns] = useState<string[]>(existing?.columns ?? []);
   const [groupBy, setGroupBy] = useState<string>(existing?.groupBy ?? '');
+  const [missingOnly, setMissingOnly] = useState(!!existing?.missingOnly);
   const [modal, setModal] = useState<'conditions' | 'columns' | 'group' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,6 +52,7 @@ function Editor({ existing }: { existing?: Report }) {
       conditions: { ...conditions, conditions: complete },
       columns: columns.length ? columns : suggested,
       groupBy: groupBy || undefined,
+      missingOnly: missingOnly || undefined,
     };
     await saveCustom(existing ? custom.map((r) => (r.id === report.id ? report : r)) : [...custom, report]);
     router.replace({ pathname: '/report/[id]', params: { id: report.id } });
@@ -96,6 +98,15 @@ function Editor({ existing }: { existing?: Report }) {
               Using the columns from your conditions. Tap Choose to change.
             </Txt>
           ) : null}
+        </Card>
+
+        <Card>
+          <Chip label="Only lines with an empty cell in these columns" active={missingOnly} onPress={() => setMissingOnly(!missingOnly)} />
+          <Txt size={12} muted style={{ marginTop: 6 }}>
+            {missingOnly
+              ? 'On: a line is listed only if at least one of the columns above is empty. Fill them in and the line leaves the report. Calculated columns are not checked.'
+              : 'Off: every line that matches the conditions is listed. Turn on to see only lines with something missing, e.g. Status is Completed, Cancelled or Stored with any of the columns empty.'}
+          </Txt>
         </Card>
 
         <SectionHeader title="3. Group lines by (optional)" right={<Button compact kind="ghost" title="Choose" onPress={() => setModal('group')} />} />

@@ -1,8 +1,8 @@
 import type { SemanticKey } from '../config/schemaGroups';
 import type { LocalItem } from '../db/repositories/items';
 import type { FieldDef, Schema } from '../schema/columnMapper';
-import { isComplete, matchesConditions, type Condition, type ConditionSet, type Op } from '../schema/conditions';
-import { displayValue, type ValueContext } from '../schema/values';
+import { describeConditions, isComplete, matchesConditions, type Condition, type ConditionSet, type Op } from '../schema/conditions';
+import { displayValue, isEmpty, readRaw, type ValueContext } from '../schema/values';
 
 /**
  * Data-quality / follow-up reports: "lines matching these conditions", with the columns to
@@ -18,6 +18,8 @@ export interface Report {
   columns: string[];
   /** Optional column to group lines by (e.g. Account Manager), internal name. */
   groupBy?: string;
+  /** Only lines where at least one of the report's columns (that can be filled in) is empty. */
+  missingOnly?: boolean;
   builtIn?: boolean;
 }
 
@@ -161,7 +163,10 @@ export function builtInReports(schema: Schema): Report[] {
 export function runReport(items: LocalItem[], report: Report, schema: Schema, ctx: ValueContext): LocalItem[] {
   const active = report.conditions.conditions.filter((c) => isComplete(c, schema));
   if (!active.length) return [];
-  const hits = items.filter((i) => matchesConditions(i.fields, report.conditions, schema, ctx));
+  const check = report.missingOnly ? missingCheckDefs(report, schema) : [];
+  const hits = items.filter(
+    (i) => matchesConditions(i.fields, report.conditions, schema, ctx) && (!check.length || check.some((d) => isEmpty(readRaw(i.fields, d)))),
+  );
   const folder = schema.bySemantic.folder;
   const line = schema.bySemantic.line;
   const num = (i: LocalItem, d: typeof folder) => {
@@ -173,6 +178,22 @@ export function runReport(items: LocalItem[], report: Report, schema: Schema, ct
   if (!groupDef) return [...hits].sort(byFolder);
   const g = (i: LocalItem) => displayValue(i.fields, groupDef, ctx);
   return [...hits].sort((a, b) => compareGroup(g(a), g(b)) || byFolder(a, b));
+}
+
+/** Conditions summary, plus the empty-cell check when it is on. */
+export function describeReport(report: Report, schema: Schema, ctx: ValueContext): string {
+  const base = describeConditions(report.conditions, schema, ctx);
+  const check = report.missingOnly ? missingCheckDefs(report, schema) : [];
+  if (!check.length) return base;
+  const what = check.length === 1 ? `${check[0]!.label} is empty` : `any of ${check.length} columns is empty`;
+  // Bracket a plain OR list so the AND clearly applies to all of it.
+  const left = base.includes('  OR  ') && !base.includes('  AND  ') ? `(${base})` : base;
+  return left ? `${left}  AND  ${what}` : what;
+}
+
+/** Columns checked by "only lines with an empty cell": the report's editable columns. */
+export function missingCheckDefs(report: Report, schema: Schema): FieldDef[] {
+  return report.columns.map((n) => schema.byName[n]).filter((d): d is FieldDef => !!d && !d.readOnly && d.name !== report.groupBy);
 }
 
 /** Group titles A–Z, blank ("Not assigned") last. */

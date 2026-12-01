@@ -5,8 +5,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { spacing, useTheme } from '../../src/components/theme';
 import { Button, EmptyState, LoadingState, SectionHeader, Txt } from '../../src/components/ui';
 import { useAsync, useDataVersion, useServices } from '../../src/hooks/services';
-import { describeConditions } from '../../src/schema/conditions';
-import { runReport, type Report } from '../../src/reports/reports';
+import { describeReport, runReport, type Report } from '../../src/reports/reports';
 import { useReports } from '../../src/reports/useReports';
 
 /** Reports: saved condition checks ("Completed but AWB missing") with live counts. */
@@ -34,7 +33,7 @@ export default function ReportsScreen() {
 
   const row = (r: Report) => {
     const n = counts[r.id];
-    const summary = describeConditions(r.conditions, schema, ctx);
+    const summary = describeReport(r, schema, ctx);
     const clean = n === 0;
     return (
       <Pressable

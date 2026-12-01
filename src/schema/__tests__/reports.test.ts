@@ -1,5 +1,5 @@
 import type { LocalItem } from '../../db/repositories/items';
-import { builtInReports, groupReport, reportCsv, runReport, UNASSIGNED, type Report } from '../../reports/reports';
+import { builtInReports, describeReport, groupReport, reportCsv, runReport, UNASSIGNED, type Report } from '../../reports/reports';
 import { describeConditions, matchesConditions, type ConditionSet } from '../conditions';
 import { SAMPLE_COLUMNS } from '../../testing/fakeList';
 import { buildSchema } from '../columnMapper';
@@ -110,5 +110,30 @@ describe('AND / OR between conditions', () => {
   it('falls back to match all / any for older saved filters', () => {
     const any: ConditionSet = { match: 'any', conditions: set.conditions.map(({ join: _j, ...c }) => c) };
     expect(matchesConditions({ Status: 'Completed' }, any, schema, ctx)).toBe(true); // AWB empty
+  });
+});
+
+describe('only lines with an empty cell', () => {
+  it('Completed, Cancelled or Stored AND any chosen column empty', () => {
+    const anyStatus: ConditionSet = {
+      match: 'all',
+      conditions: [
+        { id: 'a', field: 'Status', op: 'eq', value: 'Completed', join: 'or' },
+        { id: 'b', field: 'Status', op: 'eq', value: 'Cancelled', join: 'or' },
+        { id: 'c', field: 'Status', op: 'eq', value: 'Stored', join: 'or' },
+      ],
+    };
+    const rows = [
+      item('1', { Title: '901', Status: 'Completed', CustomerPO: 'PO-1', Trackingno_x002e_: '77' }),
+      item('2', { Title: '902', Status: 'Completed', CustomerPO: '', Trackingno_x002e_: '77' }),
+      item('3', { Title: '903', Status: 'Stored', CustomerPO: 'PO-3' }),
+      item('4', { Title: '904', Status: 'Active' }),
+      item('5', { Title: '905', Status: 'Cancelled', CustomerPO: 'PO-5', Trackingno_x002e_: '1' }),
+    ];
+    const report: Report = { id: 'x', name: 'Folder audit', conditions: anyStatus, columns: ['CustomerPO', 'Trackingno_x002e_'] };
+    expect(runReport(rows, report, schema, ctx)).toHaveLength(4);
+    const missing = { ...report, missingOnly: true };
+    expect(runReport(rows, missing, schema, ctx).map((r) => r.localId)).toEqual(['3', '2']);
+    expect(describeReport(missing, schema, ctx)).toBe('(Status is “Completed”  OR  Status is “Cancelled”  OR  Status is “Stored”)  AND  any of 2 columns is empty');
   });
 });
