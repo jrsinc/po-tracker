@@ -1,6 +1,6 @@
 import type { SemanticKey } from '../config/schemaGroups';
 import type { LocalItem } from '../db/repositories/items';
-import type { Schema } from '../schema/columnMapper';
+import type { FieldDef, Schema } from '../schema/columnMapper';
 import { isComplete, matchesConditions, type Condition, type ConditionSet, type Op } from '../schema/conditions';
 import { displayValue, type ValueContext } from '../schema/values';
 
@@ -209,12 +209,17 @@ export function groupReport(rows: LocalItem[], report: Report, schema: Schema, c
   return out;
 }
 
-/** CSV of the report: identity columns, then the report's columns. */
-export function reportCsv(rows: LocalItem[], report: Report, schema: Schema, ctx: ValueContext): string {
+/** Export columns: group column, identity columns, then the report's columns. */
+export function reportDefs(report: Report, schema: Schema): FieldDef[] {
   const identity = IDENTITY_KEYS.map((k) => schema.bySemantic[k]).filter((d): d is NonNullable<typeof d> => !!d);
   const extra = report.columns.map((n) => schema.byName[n]).filter((d): d is NonNullable<typeof d> => !!d && !identity.includes(d));
   const groupDef = report.groupBy ? schema.byName[report.groupBy] : undefined;
-  const defs = [...(groupDef ? [groupDef] : []), ...identity.filter((d) => d !== groupDef), ...extra.filter((d) => d !== groupDef)];
+  return [...(groupDef ? [groupDef] : []), ...identity.filter((d) => d !== groupDef), ...extra.filter((d) => d !== groupDef)];
+}
+
+/** CSV of the report: identity columns, then the report's columns. */
+export function reportCsv(rows: LocalItem[], report: Report, schema: Schema, ctx: ValueContext): string {
+  const defs = reportDefs(report, schema);
   const esc = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   const lines = [defs.map((d) => esc(d.label)).join(',')];
   for (const r of rows) lines.push(defs.map((d) => esc(displayValue(r.fields, d, ctx))).join(','));

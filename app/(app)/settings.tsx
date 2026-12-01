@@ -1,3 +1,4 @@
+import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Linking, Platform, Pressable, ScrollView, Switch, View } from 'react-native';
 import { useAuth } from '../../src/auth/AuthProvider';
@@ -43,6 +44,7 @@ function DaysChoice({ label, value, options, onChange }: { label: string; value:
 
 export default function Settings() {
   const t = useTheme();
+  const router = useRouter();
   const services = useServices();
   const auth = useAuth();
   const st = useSyncStatus();
@@ -144,6 +146,15 @@ export default function Settings() {
             ? 'In the browser, alerts appear while this tab is open (it checks SharePoint every 5 minutes).'
             : 'The app checks SharePoint in the background about every 30 minutes, when the phone allows it. Alerts are not instant.'}
         </Txt>
+      </Card>
+
+      <SectionHeader title="Document folders" />
+      <Card>
+        <Txt size={14}>
+          New PO folders are named “Folder # Customer First-line product”, with “(Multi)” when the PO has several lines. Existing folders keep working.
+          To give existing folders the new names, check and rename them here (you see the full list before anything changes).
+        </Txt>
+        <Button kind="secondary" title="Rename document folders…" onPress={() => router.push('/tools/rename-folders')} style={{ marginTop: spacing.md }} />
       </Card>
 
       <SectionHeader title="Instant email alerts (SharePoint)" />

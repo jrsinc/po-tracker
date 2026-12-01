@@ -22,8 +22,11 @@ import {
   type NotificationPrefs,
   type RuleContext,
 } from '../notifications/rules';
+import { AlertsApi } from '../alerts/alertsList';
 import { todayYmd } from '../schema/dates';
 import { fieldKey } from '../schema/values';
+import { poFolderLabel } from '../documents/folderLabel';
+import type { PoFolderLabel } from '../documents/paths';
 import { SyncEngine, type SyncReport } from '../sync/SyncEngine';
 
 export type SyncReason = 'start' | 'reconnect' | 'foreground' | 'manual' | 'local-save' | 'background' | 'timer';
@@ -56,6 +59,7 @@ export class AppServices {
   readonly engine: SyncEngine;
   readonly uploads: UploadEngine;
   private listApi: ListsApi | null = null;
+  private alertsApi: AlertsApi | null = null;
   private driveApi: DriveApi | null = null;
   private statusListeners = new Set<Listener>();
   private dataListeners = new Set<Listener>();
@@ -90,6 +94,7 @@ export class AppServices {
         const v = def ? item.fields[fieldKey(def)] : item.fields.Title;
         return v === null || v === undefined ? null : String(v);
       },
+      folderLabel: async (folderValue) => poFolderLabel(await this.store.items.all(), await this.engine.getSchema(), folderValue),
       onProgress: (id, sent, total) => {
         this.setStatus({ uploadProgress: { ...this._status.uploadProgress, [id]: { sent, total } } });
       },
@@ -148,6 +153,28 @@ export class AppServices {
     }
     this.driveApi = new DriveApi(this.http, driveId);
     return this.driveApi;
+  }
+
+  /** Folder #, customer and first line's product of every PO (for renaming document folders). */
+  async allFolderLabels(): Promise<PoFolderLabel[]> {
+    const schema = await this.engine.getSchema();
+    const def = schema?.bySemantic.folder;
+    if (!def) return [];
+    const items = await this.store.items.all();
+    const values = new Set<string>();
+    for (const it of items) {
+      const v = it.fields[fieldKey(def)];
+      if (v !== null && v !== undefined && String(v).trim()) values.add(String(v).trim());
+    }
+    return [...values].map((v) => poFolderLabel(items, schema, v));
+  }
+
+  /** Alert rules in the separate "PO Tracker Alerts" list (online only). */
+  async getAlerts(): Promise<AlertsApi> {
+    if (this.alertsApi) return this.alertsApi;
+    await this.prepare();
+    this.alertsApi = new AlertsApi(this.http, (await this.store.meta.get(META.siteId))!);
+    return this.alertsApi;
   }
 
   async me(): Promise<GraphUser | null> {
@@ -354,6 +381,7 @@ export class AppServices {
     await signOutTokens();
     this.listApi = null;
     this.driveApi = null;
+    this.alertsApi = null;
     this.engine.resetCache();
     await this.refreshStatus();
     this.notifyDataChanged();

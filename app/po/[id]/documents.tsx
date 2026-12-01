@@ -47,12 +47,14 @@ export default function Documents() {
   const local = useAsync(async () => {
     const item = await services.store.items.get(id);
     const folder = item ? await services.uploads.folderFor(item) : null;
+    const folderValue = item ? await services.uploads.folderValueOf(item) : null;
     const docs = folder ? await services.store.docs.forFolder(folder) : [];
     const uploads = (await services.store.uploads.forItem(id)).filter((u) => u.status !== 'done');
-    return { item, folder, docs, uploads };
+    return { item, folder, folderValue, docs, uploads };
   }, [services, id, version, remoteTick]);
 
   const folder = local.data?.folder ?? null;
+  const folderValue = local.data?.folderValue ?? null;
 
   // Refresh the listing from SharePoint when online; the cached listing is shown meanwhile.
   const [listError, setListError] = useState<string | null>(null);
@@ -64,9 +66,11 @@ export default function Documents() {
       setListing(true);
       try {
         const drive = await services.getDrive();
+        // The existing SharePoint folder for this Folder # (may be an older name), else the new name.
+        const actual = folderValue ? await services.uploads.resolveFolder(drive, folderValue) : folder;
         let children: Awaited<ReturnType<typeof drive.listChildren>> = [];
         try {
-          children = await drive.listChildren(folder);
+          children = await drive.listChildren(actual);
         } catch (e) {
           if (!(e instanceof GraphError && e.status === 404)) throw e; // folder not created yet
         }
@@ -98,7 +102,7 @@ export default function Documents() {
     return () => {
       alive = false;
     };
-  }, [services, folder, status.online, version]);
+  }, [services, folder, folderValue, status.online, version]);
 
   const enqueue = async (files: PickedFile[]) => {
     if (!files.length) return;

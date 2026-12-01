@@ -1,0 +1,21 @@
+# PO Tracker email alert sender. Setup: docs/EMAIL_ALERTS.md
+name = "po-tracker-alerts"
+main = "src/index.ts"
+compatibility_date = "2025-11-01"
+
+[triggers]
+# Every hour at :05 (UTC). Each alert's own days and hour are checked in SITE_TIME_ZONE.
+crons = ["5 * * * *"]
+
+[vars]
+TENANT_ID = "REPLACE_TENANT_ID"
+CLIENT_ID = "REPLACE_SENDER_APP_CLIENT_ID"
+SP_HOST = "REPLACE.sharepoint.com"
+SP_SITE_PATH = "/sites/REPLACE"
+SP_LIST_NAME = "REPLACE with the PO list name"
+SITE_TIME_ZONE = "America/Los_Angeles"
+SENDER = "REPLACE-mailbox@yourcompany.com"
+APP_URL = "https://REPLACE-your-app-address"
+# Secrets are not stored in this file. Set them with:
+#   npx wrangler secret put CLIENT_SECRET
+#   npx wrangler secret put RUN_KEY

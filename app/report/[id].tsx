@@ -11,7 +11,9 @@ import type { SemanticKey } from '../../src/config/schemaGroups';
 import type { LocalItem } from '../../src/db/repositories/items';
 import { useAsync, useDataVersion, useServices } from '../../src/hooks/services';
 import { exportCsv } from '../../src/reports/exportCsv';
+import { exportFileName, reportHtml, reportXlsx } from '../../src/reports/reportExport';
 import { groupReport, newReportId, reportCsv, runReport, type Report, type ReportGroup } from '../../src/reports/reports';
+import { printReport, saveFile, XLSX_MIME } from '../../src/reports/saveFile';
 import { useReports } from '../../src/reports/useReports';
 import type { FieldDef } from '../../src/schema/columnMapper';
 import { describeConditions } from '../../src/schema/conditions';
@@ -96,14 +98,20 @@ export default function ReportScreen() {
   const tableWidth = ROW_SERIAL_W + columns.reduce((n, c) => n + c.width, 0) + ROW_ACTIONS_W + 2 * spacing.md + 2 * spacing.lg;
   const summary = describeConditions(report.conditions, schema, ctx);
 
-  const onExport = async () => {
+  /** Exports follow the account-manager filter when one is picked. */
+  const exportRows = only ? (groups.find((g) => g.key === only)?.rows ?? []) : rows;
+  const exportReport: Report = only ? { ...report, name: `${report.name} - ${only}` } : report;
+  const run = async (what: string, fn: () => Promise<void>) => {
     try {
-      const date = new Date().toISOString().slice(0, 10);
-      await exportCsv(`${report.name.replace(/[^\w -]+/g, '').trim() || 'report'} ${date}.csv`, reportCsv(rows, report, schema, ctx));
+      await fn();
     } catch (e) {
-      notify('Export failed', e instanceof Error ? e.message : String(e));
+      notify(`${what} failed`, e instanceof Error ? e.message : String(e));
     }
   };
+  const onExport = () => run('Export', () => exportCsv(exportFileName(exportReport, 'csv'), reportCsv(exportRows, report, schema, ctx)));
+  const onExcel = () =>
+    run('Excel export', () => saveFile(exportFileName(exportReport, 'xlsx'), reportXlsx(exportRows, exportReport, schema, ctx, summary), XLSX_MIME));
+  const onPrint = () => run('Print', () => printReport(reportHtml(exportRows, exportReport, schema, ctx, summary), exportFileName(exportReport, 'pdf')));
   const onCopy = async () => {
     const copy: Report = { ...report, id: newReportId(), name: `${report.name} (copy)`, builtIn: false };
     await saveCustom([...custom, copy]);
@@ -147,8 +155,9 @@ export default function ReportScreen() {
             </Txt>
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, justifyContent: 'flex-end', flexShrink: 1 }}>
-            <Button compact kind="secondary" title="Export CSV" onPress={onExport} disabled={!rows.length} />
-            {Platform.OS === 'web' ? <Button compact kind="ghost" title="Print" onPress={() => window.print()} /> : null}
+            <Button compact kind="secondary" title="Export Excel" onPress={onExcel} disabled={!rows.length} />
+            <Button compact kind="secondary" title={Platform.OS === 'web' ? 'Print / PDF' : 'PDF'} onPress={onPrint} disabled={!rows.length} />
+            <Button compact kind="ghost" title="CSV" onPress={onExport} disabled={!rows.length} />
             {report.builtIn ? (
               <Button compact kind="ghost" title="Copy and change" onPress={onCopy} />
             ) : (

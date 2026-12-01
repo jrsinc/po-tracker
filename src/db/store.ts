@@ -54,5 +54,8 @@ export const SYNC_KEYS = {
   lastSync: 'lastSync',
   lastFullSync: 'lastFullSync',
   lastSchemaSync: 'lastSchemaSync',
+  lastPeopleSync: 'lastPeopleSync',
+  /** JSON list of columns added in SharePoint that the list screen has not shown yet. */
+  newColumns: 'newColumns',
   lastError: 'lastError',
 } as const;

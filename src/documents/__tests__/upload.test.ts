@@ -3,8 +3,13 @@ import { CHUNK_SIZE } from '../../graph/drive';
 import { GraphError, NetworkError } from '../../graph/http';
 import { createTestStore } from '../../testing/nodeDriver';
 import { FakeDrive, FakeFiles } from '../../testing/fakeDrive';
-import { buildTargetName, poFolderPath, sanitizeName } from '../paths';
+import { buildTargetName, isPoFolderName, poFolderName, poFolderPath, sanitizeName } from '../paths';
 import { FolderMissingError, UploadEngine } from '../UploadEngine';
+import { poFolderLabel } from '../folderLabel';
+import { applyFolderRename, planFolderRenames, renamePlanCsv } from '../folderRename';
+import type { LocalItem } from '../../db/repositories/items';
+import { SAMPLE_COLUMNS } from '../../testing/fakeList';
+import { buildSchema } from '../../schema/columnMapper';
 
 let store: LocalStore;
 let drive: FakeDrive;
@@ -199,5 +204,119 @@ describe('UploadEngine', () => {
     await engine.process();
     expect((await store.uploads.get(id))?.status).toBe('done');
     expect(drive.files.has('PO Folders/924/Invoice_a.pdf')).toBe(true);
+  });
+});
+
+describe('PO folder names: "{Folder #} {Customer} {first line Product}"', () => {
+  it('builds the name and keeps it valid for SharePoint', () => {
+    expect(poFolderName({ folder: '922', customer: 'Rigen Pharma', product: 'Paracetamol 500mg' })).toBe('922 Rigen Pharma Paracetamol 500mg');
+    expect(poFolderName({ folder: '922', customer: 'A/B "Labs"', product: 'API: 10*20 kg?' })).toBe('922 A B Labs API 10 20 kg');
+    expect(poFolderName({ folder: '922', customer: '', product: null })).toBe('922');
+    expect(poFolderName({ folder: '922', customer: 'Rigen Pharma', product: 'Paracetamol 500mg', multi: true })).toBe('922 Rigen Pharma Paracetamol 500mg (Multi)');
+    expect(poFolderName({ folder: '922', customer: 'C'.repeat(100), product: 'P'.repeat(100) }).length).toBe(4 + 60 + 1 + 80);
+  });
+
+  it('recognises any existing folder of a Folder #', () => {
+    expect(isPoFolderName('922', '922')).toBe(true);
+    expect(isPoFolderName('922 Old Customer Old Product', '922')).toBe(true);
+    expect(isPoFolderName('9221 Other', '922')).toBe(false);
+    expect(isPoFolderName('922-B', '922')).toBe(false);
+  });
+
+  function engineWithLabels() {
+    return new UploadEngine({
+      store,
+      drive: async () => drive,
+      files,
+      baseFolder: 'PO Folders',
+      folderValue: async (item) => (typeof item.fields.Title === 'string' ? item.fields.Title : null),
+      folderLabel: async (folder) => ({ folder, customer: 'Rigen Pharma', product: 'Paracetamol 500mg' }),
+      now: () => now,
+      random: () => 0.5,
+    });
+  }
+
+  it('creates new folders with the full name', async () => {
+    const e = engineWithLabels();
+    await addItem('5', '922');
+    await e.enqueue('5', 'invoice', { uri: 'content://a', name: 'a.pdf', size: 10 });
+    await e.process();
+    expect(drive.files.has('PO Folders/922 Rigen Pharma Paracetamol 500mg/Invoice_a.pdf')).toBe(true);
+  });
+
+  it('keeps using an existing folder: the old "922" style or an older name', async () => {
+    drive.folders.add('PO Folders');
+    drive.folders.add('PO Folders/922');
+    drive.folders.add('PO Folders/923 Old Customer Old Product');
+    const e = engineWithLabels();
+    await addItem('5', '922');
+    await addItem('6', '923');
+    await e.enqueue('5', 'invoice', { uri: 'content://a', name: 'a.pdf', size: 10 });
+    await e.enqueue('6', 'awb', { uri: 'content://b', name: 'b.pdf', size: 10 });
+    await e.process();
+    expect(drive.files.has('PO Folders/922/Invoice_a.pdf')).toBe(true);
+    expect(drive.files.has('PO Folders/923 Old Customer Old Product/AWB_b.pdf')).toBe(true);
+    expect([...drive.folders].filter((f) => f.startsWith('PO Folders/92'))).toHaveLength(2); // no duplicates
+  });
+});
+
+describe('folder label from the PO lines', () => {
+  it('uses the customer and product of the lowest Line #', () => {
+    const schema = buildSchema(SAMPLE_COLUMNS);
+    const line = (id: string, fields: LocalItem['fields']): LocalItem => ({ localId: id, spId: id, fields, etag: null, modifiedAt: null, modifiedBy: null, createdAt: null, dirty: false });
+    const items = [
+      line('1', { Title: '922', _x0077_tp0: 2, Customer: 'Rigen Pharma', ProductName: 'Second product' }),
+      line('2', { Title: '922', _x0077_tp0: 1, ProductName: 'First product' }),
+      line('3', { Title: '923', _x0077_tp0: 1, Customer: 'Other', ProductName: 'X' }),
+      line('4', { Title: '922', ProductName: 'No line number' }),
+    ];
+    // Line 1 has no customer: the next line's customer is used; product is line 1's.
+    expect(poFolderLabel(items, schema, '922')).toEqual({ folder: '922', customer: 'Rigen Pharma', product: 'First product', multi: true });
+    expect(poFolderLabel(items, schema, '923')).toEqual({ folder: '923', customer: 'Other', product: 'X', multi: false });
+    expect(poFolderLabel(items, schema, '999')).toEqual({ folder: '999' });
+    expect(poFolderLabel(items, null, '922')).toEqual({ folder: '922' });
+  });
+});
+
+describe('renaming existing folders', () => {
+  const labels = [
+    { folder: '922', customer: 'Rigen Pharma', product: 'Paracetamol', multi: true },
+    { folder: '923', customer: 'BM Clinical', product: 'Ibuprofen' },
+    { folder: '924', customer: 'A', product: 'B' },
+    { folder: '925', customer: 'C', product: 'D' },
+    { folder: '926', customer: 'E', product: 'F' },
+    { folder: '92', customer: 'G', product: 'H' },
+  ];
+
+  it('plans read-only: rename, already OK, missing, duplicates and taken names are skipped', async () => {
+    for (const f of ['PO Folders', 'PO Folders/922', 'PO Folders/923 BM Clinical Ibuprofen', 'PO Folders/924', 'PO Folders/924 Old', 'PO Folders/925 Old', 'PO Folders/925 C D x', 'PO Folders/Templates']) drive.folders.add(f);
+    // 926's new name is already used by a file.
+    drive.files.set('PO Folders/926 E F', new Uint8Array(1));
+    drive.folders.add('PO Folders/926');
+    const plan = await planFolderRenames(drive, 'PO Folders', labels);
+    const by = Object.fromEntries(plan.rows.map((r) => [r.folder, r]));
+    expect(by['922']).toMatchObject({ status: 'rename', current: ['922'], target: '922 Rigen Pharma Paracetamol (Multi)' });
+    expect(by['923']!.status).toBe('ok');
+    expect(by['924']!.status).toBe('duplicate');
+    expect(by['925']!.status).toBe('duplicate');
+    expect(by['926']!.status).toBe('taken');
+    expect(by['92']!.status).toBe('missing'); // "922 …" is not a folder of 92
+    expect(plan.unmatched).toEqual(['Templates']);
+    expect(drive.calls.filter((c) => c.startsWith('RENAME'))).toEqual([]);
+    expect(renamePlanCsv(plan).split('\r\n')[0]).toBe('Folder #,Current name,New name,Status,Note');
+  });
+
+  it('renames with files kept inside, and reports a name taken meanwhile', async () => {
+    drive.folders.add('PO Folders');
+    drive.folders.add('PO Folders/922');
+    drive.files.set('PO Folders/922/Invoice_a.pdf', new Uint8Array(3));
+    drive.folders.add('PO Folders/923');
+    const plan = await planFolderRenames(drive, 'PO Folders', labels.slice(0, 2));
+    drive.folders.add('PO Folders/923 BM Clinical Ibuprofen'); // someone creates it before we rename
+    const r922 = await applyFolderRename(drive, plan.base, plan.rows.find((r) => r.folder === '922')!);
+    const r923 = await applyFolderRename(drive, plan.base, plan.rows.find((r) => r.folder === '923')!);
+    expect(r922.status).toBe('done');
+    expect(drive.files.has('PO Folders/922 Rigen Pharma Paracetamol (Multi)/Invoice_a.pdf')).toBe(true);
+    expect(r923).toMatchObject({ status: 'failed', note: 'The new name was taken meanwhile' });
   });
 });

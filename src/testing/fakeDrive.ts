@@ -63,10 +63,29 @@ export class FakeDrive implements DriveClient {
     this.folders.add(parentPath ? `${parentPath}/${name}` : name);
   }
 
+  async rename(path: string, newName: string): Promise<DriveItem> {
+    this.calls.push(`RENAME ${path} -> ${newName}`);
+    this.fail('rename');
+    const parent = path.split('/').slice(0, -1).join('/');
+    const to = parent ? `${parent}/${newName}` : newName;
+    if (this.folders.has(to) || this.files.has(to)) throw new GraphError(409, 'nameAlreadyExists', 'Name already exists');
+    if (!this.folders.has(path)) throw new GraphError(404, 'itemNotFound', 'Not found');
+    const move = (p: string) => (p === path || p.startsWith(`${path}/`) ? to + p.slice(path.length) : p);
+    this.folders = new Set([...this.folders].map(move));
+    this.files = new Map([...this.files].map(([k, v]) => [move(k), v]));
+    return { id: `d:${to}`, name: newName, folder: { childCount: 0 } };
+  }
+
   async listChildren(path: string): Promise<DriveItem[]> {
-    return [...this.files.keys()]
-      .filter((p) => p.split('/').slice(0, -1).join('/') === path)
+    this.calls.push(`LIST ${path}`);
+    const parentOf = (p: string) => p.split('/').slice(0, -1).join('/');
+    const folders = [...this.folders]
+      .filter((f) => f && parentOf(f) === path)
+      .map((f, i) => ({ id: `f${i}`, name: f.split('/').pop()!, folder: { childCount: 0 } }));
+    const files = [...this.files.keys()]
+      .filter((p) => parentOf(p) === path)
       .map((p, i) => ({ id: `c${i}`, name: p.split('/').pop()!, size: this.files.get(p)!.length }));
+    return [...folders, ...files];
   }
 
   async uploadSmall(path: string, content: RawBody): Promise<DriveItem> {

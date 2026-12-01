@@ -14,6 +14,8 @@ export interface DriveClient {
   getByPath(path: string): Promise<DriveItem | null>;
   createFolder(parentPath: string, name: string): Promise<void>;
   listChildren(path: string): Promise<DriveItem[]>;
+  /** Renames the file or folder at path (same parent). Fails if the new name is taken. */
+  rename(path: string, newName: string): Promise<DriveItem>;
   uploadSmall(path: string, content: RawBody, mimeType: string): Promise<DriveItem>;
   createUploadSession(path: string): Promise<UploadSession>;
   getUploadSession(uploadUrl: string): Promise<UploadSession>;
@@ -68,6 +70,13 @@ export class DriveApi implements DriveClient {
       next = page['@odata.nextLink'];
     }
     return out;
+  }
+
+  rename(path: string, newName: string): Promise<DriveItem> {
+    return this.http.request<DriveItem>(this.pathUrl(path), {
+      method: 'PATCH',
+      body: { name: newName, '@microsoft.graph.conflictBehavior': 'fail' },
+    });
   }
 
   /** Simple upload for files up to 4 MB. Never overwrites (conflictBehavior=rename). */

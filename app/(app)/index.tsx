@@ -121,6 +121,10 @@ export default function POList() {
   const [filterFor, setFilterFor] = useState<string | null>(null);
   /** S.No descending: show the list bottom-up (last row first), numbers counting down. */
   const [serialDesc, setSerialDescState] = useState(false);
+  /** True once the saved column choice has been read (so new columns are added to it, not to the defaults). */
+  const [columnsLoaded, setColumnsLoaded] = useState(false);
+  /** Labels of SharePoint columns just added to the table (shown in a notice). */
+  const [addedColumns, setAddedColumns] = useState<string[]>([]);
 
   // Restore this device's list preferences.
   useEffect(() => {
@@ -139,7 +143,8 @@ export default function POList() {
       .then((c) => {
         if (Array.isArray(c) && c.length) setColumnsState(c);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => setColumnsLoaded(true));
     st.getJson<ColumnFilters>(KEYS.colFilters)
       .then((c) => {
         if (c) setColFiltersState(c);
@@ -190,6 +195,27 @@ export default function POList() {
   };
 
   const defaultColumns = useMemo(() => (schema ? DEFAULT_COLUMNS.map((k) => schema.bySemantic[k]?.name).filter((n): n is string => !!n) : []), [schema]);
+  // Columns added in SharePoint join the table automatically (hide them again with Columns).
+  useEffect(() => {
+    if (!schema || !columnsLoaded) return;
+    let live = true;
+    void (async () => {
+      const fresh = (await services.engine.pendingNewColumns()).filter((n) => schema.byName[n]);
+      if (!live || !fresh.length) return;
+      const base = columnsState ?? defaultColumns;
+      const add = fresh.filter((n) => !base.includes(n));
+      if (add.length) {
+        setColumnsState([...base, ...add]);
+        void services.store.settings.setJson(KEYS.columns, [...base, ...add]);
+        setAddedColumns(add.map((n) => schema.byName[n]!.label));
+      }
+      await services.engine.clearNewColumns();
+    })();
+    return () => {
+      live = false;
+    };
+  }, [schema, columnsLoaded, columnsState, defaultColumns, services]);
+
   const columnDefs: FieldDef[] = useMemo(() => {
     if (!schema) return [];
     const names = (columnsState ?? defaultColumns).filter((n) => schema.byName[n]);
@@ -303,6 +329,12 @@ export default function POList() {
   const header = (
     <View style={{ padding: spacing.lg, paddingBottom: spacing.sm }}>
       {!status.online ? <Banner tone="warning" text="Offline. Showing saved data; changes will sync when you reconnect." /> : null}
+      {addedColumns.length ? (
+        <Banner
+          text={`New SharePoint column${addedColumns.length === 1 ? '' : 's'} added to the table: ${addedColumns.join(', ')}`}
+          action={<Button compact kind="ghost" title="OK" onPress={() => setAddedColumns([])} />}
+        />
+      ) : null}
       {status.conflicts ? (
         <Banner
           tone="danger"

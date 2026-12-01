@@ -411,3 +411,28 @@ describe('version moved on, but not the fields being edited', () => {
     expect(server.items.get('1')!.fields).toMatchObject({ Status: 'Completed', Remarks: 'Order completed' });
   });
 });
+
+describe('columns added in SharePoint', () => {
+  it('shows up on the next sync and downloads its values for lines that did not change', async () => {
+    await seed(2);
+    await engine.sync();
+    expect((await engine.getSchema())!.byName.Priority).toBeUndefined();
+
+    // A new column; SharePoint fills it in without changing the lines' versions (calculated / default).
+    server.columns = [...server.columns, { name: 'Priority', displayName: 'Priority', text: {} }];
+    server.items.get('1')!.fields.Priority = 'High';
+    now += 2 * 60_000;
+    const report = await engine.sync();
+
+    expect((await engine.getSchema())!.byName.Priority?.label).toBe('Priority');
+    expect(report.down?.mode).toBe('full');
+    expect((await store.items.getBySpId('1'))!.fields.Priority).toBe('High');
+    expect(await engine.pendingNewColumns()).toEqual(['Priority']);
+    await engine.clearNewColumns();
+    expect(await engine.pendingNewColumns()).toEqual([]);
+
+    // Nothing new: back to incremental syncs.
+    now += 2 * 60_000;
+    expect((await engine.sync()).down?.mode).toBe('delta');
+  });
+});

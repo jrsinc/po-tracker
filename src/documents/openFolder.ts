@@ -1,13 +1,11 @@
 import { Linking } from 'react-native';
 import { confirm, notify } from '../components/confirm';
-import { getConfig } from '../config/env';
 import type { AppServices } from '../services/appServices';
-import { poFolderPath } from './paths';
 
 /**
- * Opens a PO's document folder (<library>/<base folder>/<Folder #>) in SharePoint.
- * Folders are created on the first upload, so if it doesn't exist yet the user is asked
- * whether to create it now.
+ * Opens a PO's document folder in SharePoint: the existing folder for that Folder #, or a new
+ * one named "<Folder #> <Customer> <first line's Product>". Folders are created on the first
+ * upload, so if it doesn't exist yet the user is asked whether to create it now.
  */
 export async function openPoFolder(services: AppServices, folderValue: string): Promise<void> {
   const v = folderValue.trim();
@@ -15,14 +13,14 @@ export async function openPoFolder(services: AppServices, folderValue: string): 
     notify('No Folder #', 'This PO has no Folder #, so it has no document folder.');
     return;
   }
-  const path = poFolderPath(getConfig().baseFolder, v);
   try {
     const drive = await services.getDrive();
+    const path = await services.uploads.resolveFolder(drive, v);
     let item = await drive.getByPath(path);
     if (!item) {
       const create = await confirm(
         `Folder ${v} doesn't exist yet`,
-        `There is no "${path}" folder in SharePoint yet (it is created on the first upload). Create it now and open it?`,
+        `There is no folder for ${v} in SharePoint yet (it is created on the first upload). Create "${path}" now and open it?`,
         'Create folder',
       );
       if (!create) return;

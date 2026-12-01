@@ -51,7 +51,48 @@ export function joinPath(...parts: string[]): string {
     .join('/');
 }
 
-/** Folder holding a PO's documents: {base folder}/{FOLDER # value}. */
+/** What a PO's document folder is named after. */
+export interface PoFolderLabel {
+  folder: string;
+  customer?: string | null;
+  /** Product of the folder's first line (lowest Line #). */
+  product?: string | null;
+  /** The Folder # has more than one line: the name ends with "(Multi)". */
+  multi?: boolean;
+}
+
+/**
+ * "922 Rigen Pharma Paracetamol 500mg": Folder #, customer, first line's product, and "(Multi)"
+ * when the Folder # has several lines. (SharePoint does not allow < > in names.)
+ */
+export function poFolderName(label: PoFolderLabel): string {
+  const clean = (s: string | null | undefined, max: number) => {
+    const v = (s ?? '').replace(ILLEGAL, ' ').replace(/\s+/g, ' ').trim();
+    return v.length > max ? v.slice(0, max).trim() : v;
+  };
+  const parts = [clean(label.folder, 40), clean(label.customer, 60), clean(label.product, 80), label.multi ? '(Multi)' : ''].filter(Boolean);
+  return sanitizeName(parts.join(' '), 'folder');
+}
+
+/** True if an existing folder belongs to this Folder #: "922" or "922 …" (any customer/product). */
+export function isPoFolderName(name: string, folderValue: string): boolean {
+  const f = sanitizeName(folderValue.trim(), 'folder').toLowerCase();
+  const n = name.trim().toLowerCase();
+  return n === f || n.startsWith(`${f} `);
+}
+
+/** The folder that holds the per-PO folders ('' = library root). */
+export function baseFolderPath(baseFolder: string): string {
+  return joinPath(
+    ...baseFolder
+      .split('/')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => sanitizeName(s, 'folder')),
+  );
+}
+
+/** Folder holding a PO's documents: {base folder}/{name}. */
 export function poFolderPath(baseFolder: string, folderValue: string): string {
   const base = baseFolder
     .split('/')

@@ -117,6 +117,8 @@ function Root() {
         <Stack.Screen name="po/[id]/documents" options={{ title: 'Documents' }} />
         <Stack.Screen name="report/[id]" options={{ title: 'Report' }} />
         <Stack.Screen name="report/edit" options={{ title: 'Report', presentation: 'modal' }} />
+        <Stack.Screen name="alert/edit" options={{ title: 'Alert', presentation: 'modal' }} />
+        <Stack.Screen name="tools/rename-folders" options={{ title: 'Rename document folders' }} />
         <Stack.Screen name="conflict/[outboxId]" options={{ title: 'Resolve conflict' }} />
         <Stack.Screen name="sign-in" options={{ headerShown: false }} />
         <Stack.Screen name="auth" options={{ headerShown: false }} />

@@ -36,6 +36,13 @@ export default function AppTabs() {
         }}
       />
       <Tabs.Screen
+        name="alerts"
+        options={{
+          title: 'Alerts',
+          tabBarIcon: ({ color, size }) => <Ionicons name="mail-outline" color={color as string} size={size} />,
+        }}
+      />
+      <Tabs.Screen
         name="sync"
         options={{
           title: 'Sync',

@@ -7,7 +7,7 @@ import { GraphError, isRetryableError } from '../graph/http';
 import type { DriveItem } from '../graph/types';
 import { computeBackoffMs } from '../utils/backoff';
 import type { FileSource, PickedFile } from './types';
-import { buildTargetName, joinPath, parseRangeStart, poFolderPath } from './paths';
+import { baseFolderPath, buildTargetName, isPoFolderName, joinPath, parseRangeStart, poFolderName, poFolderPath, type PoFolderLabel } from './paths';
 
 export class FolderMissingError extends Error {
   constructor() {
@@ -25,6 +25,8 @@ export interface UploadEngineDeps {
   baseFolder: string;
   /** Reads the PO's FOLDER # value (via the schema; no hard-coded column names). */
   folderValue: (item: LocalItem) => Promise<string | null>;
+  /** Customer and first line's product for a Folder # (new folders are named after them). */
+  folderLabel?: (folderValue: string) => Promise<PoFolderLabel>;
   now?: () => number;
   random?: () => number;
   onProgress?: (uploadId: number, bytesSent: number, total: number) => void;
@@ -53,16 +55,71 @@ function errorMessage(e: unknown): string {
 export class UploadEngine {
   private running: Promise<UploadRunResult> | null = null;
   private ensuredFolders = new Set<string>();
+  /** Folder # -> actual folder path in SharePoint (found or chosen this session). */
+  private resolved = new Map<string, string>();
+  /** Names of the folders in the base folder, read once per session when needed. */
+  private baseListing: Promise<string[]> | null = null;
   private readonly now: () => number;
 
   constructor(private readonly deps: UploadEngineDeps) {
     this.now = deps.now ?? Date.now;
   }
 
-  /** Target folder for a PO, or null if its FOLDER # is empty. */
+  /**
+   * The PO's folder name for new folders, "{Folder #} {Customer} {first line's Product}", or null if
+   * its FOLDER # is empty. Works offline; also used as the key of the cached document list.
+   */
   async folderFor(item: LocalItem): Promise<string | null> {
     const v = (await this.deps.folderValue(item))?.trim();
-    return v ? poFolderPath(this.deps.baseFolder, v) : null;
+    return v ? this.folderForValue(v) : null;
+  }
+
+  /** Forgets which SharePoint folder each Folder # uses (after folders were renamed). */
+  forgetResolved(): void {
+    this.resolved.clear();
+    this.baseListing = null;
+  }
+
+  /** The PO's Folder # value (trimmed), or null when empty. */
+  async folderValueOf(item: LocalItem): Promise<string | null> {
+    return (await this.deps.folderValue(item))?.trim() || null;
+  }
+
+  async folderForValue(folderValue: string): Promise<string> {
+    const label = this.deps.folderLabel ? await this.deps.folderLabel(folderValue) : { folder: folderValue };
+    return poFolderPath(this.deps.baseFolder, poFolderName(label));
+  }
+
+  /**
+   * The folder to use in SharePoint for a Folder #. An existing folder for that Folder # is reused,
+   * whatever the rest of its name ("922", or an older name after a customer or product change),
+   * so documents never end up split over two folders. Otherwise the new name (see folderFor).
+   */
+  async resolveFolder(drive: DriveClient, folderValue: string): Promise<string> {
+    const v = folderValue.trim();
+    const hit = this.resolved.get(v);
+    if (hit) return hit;
+    const wanted = await this.folderForValue(v);
+    const legacy = poFolderPath(this.deps.baseFolder, v);
+    let found: string | null = null;
+    if ((await drive.getByPath(wanted))?.folder) found = wanted;
+    else if (legacy !== wanted && (await drive.getByPath(legacy))?.folder) found = legacy;
+    else {
+      const base = baseFolderPath(this.deps.baseFolder);
+      this.baseListing ??= drive
+        .listChildren(base)
+        .then((c) => c.filter((x) => x.folder).map((x) => x.name))
+        .catch((e: unknown) => {
+          this.baseListing = null;
+          if (e instanceof GraphError && e.status === 404) return [];
+          throw e;
+        });
+      const name = (await this.baseListing).find((n) => isPoFolderName(n, v));
+      if (name) found = joinPath(base, name);
+    }
+    const path = found ?? wanted;
+    this.resolved.set(v, path);
+    return path;
   }
 
   /**
@@ -142,7 +199,7 @@ export class UploadEngine {
       if (u.status === 'blocked') await store.uploads.setStatus(u.id, 'pending');
 
       try {
-        await this.uploadOne(u, folder);
+        await this.uploadOne(u, folder, (await this.deps.folderValue(item))!.trim());
         result.uploaded++;
       } catch (e) {
         if (isRetryableError(e) || e instanceof AuthRequiredError || e instanceof SessionExpiredError) {
@@ -179,15 +236,16 @@ export class UploadEngine {
     this.ensuredFolders.add(folderPath);
   }
 
-  private async uploadOne(u: UploadEntry, folder: string): Promise<void> {
+  private async uploadOne(u: UploadEntry, folder: string, folderValue: string): Promise<void> {
     const { store, files } = this.deps;
     if (!(await files.exists(u.localUri))) {
       throw new Error('The local copy of this file is missing. Remove it and add the document again.');
     }
     const drive = await this.deps.drive();
-    await this.ensureFolder(drive, folder);
+    const target = await this.resolveFolder(drive, folderValue);
+    await this.ensureFolder(drive, target);
     await store.uploads.setStatus(u.id, 'uploading');
-    const path = joinPath(folder, u.targetName);
+    const path = joinPath(target, u.targetName);
 
     const item = u.size <= SMALL_UPLOAD_LIMIT ? await this.uploadSmall(drive, u, path) : await this.uploadChunked(drive, u, path);
 

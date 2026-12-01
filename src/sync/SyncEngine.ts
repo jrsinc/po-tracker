@@ -17,8 +17,10 @@ export interface SyncEngineDeps {
   list: ListClient;
   now?: () => number;
   random?: () => number;
-  /** How often to re-read the list schema and site users (default 12 h). */
+  /** How often to re-read the list's columns (default 1 min: in practice every sync). */
   schemaMaxAgeMs?: number;
+  /** How often to re-read the site users (default 12 h). */
+  peopleMaxAgeMs?: number;
   /** Called before each sync (e.g. to resolve site/list IDs once online). */
   prepare?: () => Promise<void>;
 }
@@ -71,28 +73,60 @@ export class SyncEngine {
     };
   }
 
-  /** Re-reads columns (authoritative schema) and site users when stale or forced. */
+  /**
+   * Re-reads the columns (one small request, so on every sync) and the site users (every 12 h).
+   * Columns added in SharePoint appear at once. Their values for existing lines are then
+   * downloaded with a full reload, because a new calculated or default-valued column does not
+   * change the lines' versions and so never shows up in the change feed.
+   */
   async refreshSchema(force = false): Promise<Schema> {
     const { store, list } = this.deps;
     const last = Number((await store.syncState.get(SYNC_KEYS.lastSchemaSync)) ?? 0);
-    const maxAge = this.deps.schemaMaxAgeMs ?? 12 * 3600_000;
+    const maxAge = this.deps.schemaMaxAgeMs ?? 60_000;
     const current = await this.getSchema();
     if (!force && current && this.now() - last < maxAge) return current;
 
     const columns = await list.getColumns();
     await store.columns.replaceAll(columns);
-    try {
-      await store.people.replaceAll(await list.getSiteUsers());
-    } catch (e) {
-      // Person names are a convenience; keep going if the user list is not readable.
-      if (!(e instanceof GraphError)) throw e;
-      await store.log.add('warn', `Could not load site users: ${e.message}`, this.now());
+    const peopleLast = Number((await store.syncState.get(SYNC_KEYS.lastPeopleSync)) ?? 0);
+    if (force || !current || this.now() - peopleLast >= (this.deps.peopleMaxAgeMs ?? 12 * 3600_000)) {
+      try {
+        await store.people.replaceAll(await list.getSiteUsers());
+        await store.syncState.set(SYNC_KEYS.lastPeopleSync, String(this.now()));
+      } catch (e) {
+        // Person names are a convenience; keep going if the user list is not readable.
+        if (!(e instanceof GraphError)) throw e;
+        await store.log.add('warn', `Could not load site users: ${e.message}`, this.now());
+      }
     }
-    const before = JSON.stringify(current?.fields.map((f) => f.name) ?? []);
+    const beforeNames = current?.fields.map((f) => f.name) ?? [];
     this.schema = buildSchema(columns);
     await store.syncState.set(SYNC_KEYS.lastSchemaSync, String(this.now()));
-    if (before !== JSON.stringify(this.schema.fields.map((f) => f.name))) await this.reindex();
+
+    const added = current ? this.schema.fields.filter((f) => !beforeNames.includes(f.name)) : [];
+    if (added.length) {
+      await store.syncState.set(SYNC_KEYS.deltaLink, null); // next download is a full reload
+      const pending = await this.pendingNewColumns();
+      const names = [...pending, ...added.map((f) => f.name).filter((n) => !pending.includes(n))];
+      await store.syncState.set(SYNC_KEYS.newColumns, JSON.stringify(names));
+      await store.log.add('info', `New SharePoint column${added.length === 1 ? '' : 's'}: ${added.map((f) => f.label).join(', ')}`, this.now());
+    }
+    if (JSON.stringify(beforeNames) !== JSON.stringify(this.schema.fields.map((f) => f.name))) await this.reindex();
     return this.schema;
+  }
+
+  /** Columns added in SharePoint since the list screen last took them (internal names). */
+  async pendingNewColumns(): Promise<string[]> {
+    try {
+      const v = JSON.parse((await this.deps.store.syncState.get(SYNC_KEYS.newColumns)) ?? '[]') as unknown;
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async clearNewColumns(): Promise<void> {
+    await this.deps.store.syncState.set(SYNC_KEYS.newColumns, null);
   }
 
   /** Recomputes search text for all items (after a schema change). */
