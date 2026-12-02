@@ -3,6 +3,7 @@ import { memo, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import type { LocalItem } from '../db/repositories/items';
 import type { Person } from '../db/repositories/misc';
+import { applyAutoDates, autoDateDefs } from '../schema/autoDates';
 import type { FieldDef, Schema } from '../schema/columnMapper';
 import { diffToGraph, displayValue, formFromFields, validateForm, type FormValues, type ValueContext } from '../schema/values';
 import { FieldInput } from './FieldInput';
@@ -64,6 +65,8 @@ export const EditableRow = memo(function EditableRow({
   const patch = editing ? diffToGraph(initial, values, schema, ctx) : {};
   const changed = Object.keys(patch).length > 0;
   const canEdit = (d: FieldDef) => !d.readOnly && d.semantic !== 'folder';
+  // Dates filled automatically that are not shown as columns here: say so next to Save.
+  const autoFilled = editing ? autoDateDefs(schema).filter((d) => !columns.some((c) => c.def.name === d.name) && values[d.name] !== initial[d.name]) : [];
 
   const startEdit = () => {
     setValues(initial);
@@ -112,7 +115,7 @@ export const EditableRow = memo(function EditableRow({
         if (editing && canEdit(d)) {
           return (
             <View key={d.name} style={[s.cell, { width }]}>
-              <FieldInput compact def={d} value={values[d.name] ?? null} people={people} onChange={(nv) => setValues((p) => ({ ...p, [d.name]: nv }))} />
+              <FieldInput compact def={d} value={values[d.name] ?? null} people={people} onChange={(nv) => setValues((p) => applyAutoDates(initial, p, { ...p, [d.name]: nv }, schema, ctx.timeZone))} />
             </View>
           );
         }
@@ -155,6 +158,11 @@ export const EditableRow = memo(function EditableRow({
           <>
             <Button compact title={changed ? 'Save' : 'Done'} loading={saving} onPress={save} />
             <Button compact kind="ghost" title="Cancel" onPress={cancel} />
+            {autoFilled.map((d) => (
+              <Txt key={d.name} size={11} muted>
+                {d.label} set to today
+              </Txt>
+            ))}
           </>
         ) : (
           <Pressable

@@ -1,6 +1,8 @@
 import { useRef, useState, type ComponentRef } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import type { Person } from '../db/repositories/misc';
+import { getConfig } from '../config/env';
+import { applyAutoDates } from '../schema/autoDates';
 import type { Schema } from '../schema/columnMapper';
 import { validateForm, type FormValues, type ValidationErrors } from '../schema/values';
 import { FieldInput } from './FieldInput';
@@ -15,8 +17,11 @@ export function POForm({
   submitLabel,
   onSubmit,
   onCancel,
+  autoDates,
 }: {
   schema: Schema;
+  /** New PO: entering a PO / SO / invoice number fills its empty date with today. */
+  autoDates?: boolean;
   initial: FormValues;
   people: Person[];
   submitLabel: string;
@@ -70,7 +75,10 @@ export function POForm({
                     error={errors[f.name]}
                     people={people}
                     onChange={(v) => {
-                      setValues((prev) => ({ ...prev, [f.name]: v }));
+                      setValues((prev) => {
+                        const next = { ...prev, [f.name]: v };
+                        return autoDates ? applyAutoDates(initial, prev, next, schema, getConfig().siteTimeZone) : next;
+                      });
                       if (errors[f.name]) setErrors(({ [f.name]: _, ...rest }) => rest);
                     }}
                   />

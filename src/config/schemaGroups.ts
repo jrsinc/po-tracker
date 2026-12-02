@@ -20,6 +20,9 @@ export type SemanticKey =
   | 'remarks'
   | 'customer'
   | 'customerPo'
+  | 'customerPoDate'
+  | 'salesOrderDate'
+  | 'vendorPoDate'
   | 'salesOrder'
   | 'vendor'
   | 'vendorPo'
@@ -73,7 +76,7 @@ export const FIELD_GROUPS: GroupSpec[] = [
       { aliases: ['CUSTOMER NAME', 'Customer'], semantic: 'customer' },
       { aliases: ['COUNTRY'] },
       { aliases: ['CUSTOMER PO#', 'Customer PO'], label: 'Customer PO #', semantic: 'customerPo' },
-      { aliases: ['CUSTOMER PO DATE'] },
+      { aliases: ['CUSTOMER PO DATE'], semantic: 'customerPoDate' },
     ],
   },
   {
@@ -81,7 +84,7 @@ export const FIELD_GROUPS: GroupSpec[] = [
     title: 'Sales order',
     fields: [
       { aliases: ['JRS PI/SO#', 'JRS SO/ PI #', 'JRS SO/PI #'], label: 'JRS SO / PI #', semantic: 'salesOrder' },
-      { aliases: ['ACTUAL SO DATE'], label: 'Actual SO date' },
+      { aliases: ['ACTUAL SO DATE'], label: 'Actual SO date', semantic: 'salesOrderDate' },
     ],
   },
   {
@@ -90,7 +93,7 @@ export const FIELD_GROUPS: GroupSpec[] = [
     fields: [
       { aliases: ['VENDOR NAME'], semantic: 'vendor' },
       { aliases: ['VENDOR PO#', 'Vendor PO'], label: 'Vendor PO #', semantic: 'vendorPo' },
-      { aliases: ['ACTUAL PO DATE'] },
+      { aliases: ['ACTUAL PO DATE'], semantic: 'vendorPoDate' },
       { aliases: ['SOURCE COUNTRY'] },
     ],
   },

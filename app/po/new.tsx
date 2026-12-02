@@ -30,6 +30,7 @@ export default function NewPO() {
       initial={initial}
       people={people}
       submitLabel="Create PO"
+      autoDates
       onCancel={() => router.back()}
       onSubmit={async (values) => {
         const ctx = { timeZone: getConfig().siteTimeZone, people: {} };
