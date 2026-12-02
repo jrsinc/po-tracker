@@ -24,15 +24,18 @@ import { Banner, Button, Card, Chip, EmptyState, ErrorState, LoadingState, Secti
 import { getConfig } from '../../src/config/env';
 import { useAsync, useDataVersion, useSchema, useServices } from '../../src/hooks/services';
 import { previewHtml } from '../../src/reports/saveFile';
+import { useReports } from '../../src/reports/useReports';
+import type { Report } from '../../src/reports/reports';
 import type { Schema } from '../../src/schema/columnMapper';
 import { describeConditions, isComplete } from '../../src/schema/conditions';
 import type { ValueContext } from '../../src/schema/values';
 
 /** Create or change an email alert. */
 export default function EditAlert() {
-  const { id, template } = useLocalSearchParams<{ id?: string; template?: string }>();
+  const { id, template, fromReport } = useLocalSearchParams<{ id?: string; template?: string; fromReport?: string }>();
   const schemaState = useSchema();
   const { state, reload } = useAlerts();
+  const reports = useReports();
   const schema = schemaState.data?.schema;
   const ctx = schemaState.data?.ctx;
   if (state.status === 'loading' || (!schema && schemaState.loading)) return <LoadingState />;
@@ -41,8 +44,26 @@ export default function EditAlert() {
   if (state.status === 'missing') return <EmptyState title="Alerts are not set up" message="Open the Alerts tab to create the alerts list first." />;
   const existing = id ? state.records.find((r) => r.rule.id === id) : undefined;
   if (id && !existing) return <EmptyState title="Alert not found" message="It may have been deleted on another device." />;
-  const start = existing?.rule ?? (template ? alertTemplates(schema)[Number(template)] : undefined) ?? newAlertRule();
-  return <Editor key={existing?.rule.id ?? `new-${template ?? ''}`} start={start} record={existing} schema={schema} ctx={ctx} />;
+  const report = fromReport ? (reports.builtIns.find((r) => r.id === fromReport) ?? reports.custom.find((r) => r.id === fromReport)) : undefined;
+  if (fromReport && !report && reports.loading) return <LoadingState />;
+  const start = existing?.rule ?? (template ? alertTemplates(schema)[Number(template)] : undefined) ?? (report ? ruleFromReport(report, schema) : undefined) ?? newAlertRule();
+  return <Editor key={existing?.rule.id ?? `new-${template ?? ''}-${fromReport ?? ''}`} start={start} record={existing} schema={schema} ctx={ctx} />;
+}
+
+/** "Schedule email" on a report: same lines and columns, each person gets theirs, Mondays at 7. */
+function ruleFromReport(report: Report, schema: Schema): AlertRule {
+  const group = report.groupBy ? schema.byName[report.groupBy] : undefined;
+  const person = group?.kind === 'person' ? group : schema.bySemantic.accountManager;
+  return {
+    ...newAlertRule(),
+    name: `Monday: ${report.name}`,
+    conditions: report.conditions,
+    columns: report.columns.filter((c) => c !== person?.name),
+    personField: person?.name,
+    missingOnly: report.missingOnly,
+    days: [1],
+    hour: 7,
+  };
 }
 
 function Editor({ start, record, schema, ctx }: { start: AlertRule; record?: AlertRecord; schema: Schema; ctx: ValueContext }) {
@@ -77,6 +98,8 @@ function Editor({ start, record, schema, ctx }: { start: AlertRule; record?: Ale
     setBusy(true);
     try {
       const api = await services.getAlerts();
+      // Assignment alerts keep their "who was on each line" in a column added after the first version.
+      if (current.trigger === 'assigned') await api.ensureColumns();
       const id = await api.save({ ...current, name: current.name.trim() });
       if (sendNow) await api.requestSendNow(id);
       if (sendNow) notify('Saved', 'The alert will be sent at the next hourly run of the email sender.');
@@ -111,6 +134,7 @@ function Editor({ start, record, schema, ctx }: { start: AlertRule; record?: Ale
 
   const input = [s.input, { color: t.text, borderColor: t.border, backgroundColor: t.inputBg }];
   const personLabel = rule.personField ? schema.byName[rule.personField]?.label : undefined;
+  const assigned = rule.trigger === 'assigned';
 
   return (
     <>
@@ -134,7 +158,14 @@ function Editor({ start, record, schema, ctx }: { start: AlertRule; record?: Ale
 
         <SectionHeader title="1. Which lines" right={<Button compact kind="ghost" title={current.conditions.conditions.length ? 'Change' : '+ Add'} onPress={() => setModal('conditions')} />} />
         <Card>
-          {current.conditions.conditions.length ? <Txt size={14}>{describeConditions(current.conditions, schema, ctx)}</Txt> : <Txt muted>For example: Status is “Active”.</Txt>}
+          {current.conditions.conditions.length ? (
+            <Txt size={14}>
+              {describeConditions(current.conditions, schema, ctx)}
+              {rule.missingOnly ? ' AND any of the email columns is empty' : ''}
+            </Txt>
+          ) : (
+            <Txt muted>{assigned ? 'Optional: every assignment is emailed. Add e.g. Status is “Active” to limit it.' : 'For example: Status is “Active”.'}</Txt>
+          )}
           {preview ? (
             <Txt size={13} color={t.primary} style={{ marginTop: 4 }}>
               {preview.rows.length} line{preview.rows.length === 1 ? '' : 's'} match right now.
@@ -183,6 +214,18 @@ function Editor({ start, record, schema, ctx }: { start: AlertRule; record?: Ale
 
         <SectionHeader title="4. When" />
         <Card>
+          <View style={{ flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap', marginBottom: spacing.md }}>
+            <Chip label="On a schedule (e.g. every Monday)" active={!assigned} onPress={() => set({ trigger: undefined })} />
+            <Chip label="When a line is assigned to someone" active={assigned} onPress={() => set({ trigger: 'assigned' })} />
+          </View>
+          {assigned ? (
+            <Txt size={13}>
+              When a line gets a new {personLabel ?? 'person (choose the person column in 3)'}, that person gets an email with the lines just assigned to them
+              {current.conditions.conditions.length ? ' (only lines that match the conditions in 1)' : ''}. Checked every hour by the email sender; the first check only
+              records who is on each line.
+            </Txt>
+          ) : (
+          <>
           <View style={{ flexDirection: 'row', gap: spacing.xs, flexWrap: 'wrap' }}>
             {DAY_NAMES.map((d, i) => (
               <Chip
@@ -201,6 +244,8 @@ function Editor({ start, record, schema, ctx }: { start: AlertRule; record?: Ale
           <Txt size={12} muted style={{ marginTop: 6 }}>
             {describeSchedule(current)}, site time ({getConfig().siteTimeZone}). Emails go out within the hour.
           </Txt>
+          </>
+          )}
         </Card>
 
         <SectionHeader title="5. Message (optional)" />
@@ -216,6 +261,8 @@ function Editor({ start, record, schema, ctx }: { start: AlertRule; record?: Ale
           />
         </Card>
 
+        {assigned ? null : (
+        <>
         <SectionHeader title="Who would get it right now" right={<Button compact kind="ghost" title="Preview email" onPress={showPreview} disabled={!preview?.messages.length} />} />
         <Card>
           {!preview ? (
@@ -241,10 +288,12 @@ function Editor({ start, record, schema, ctx }: { start: AlertRule; record?: Ale
             </>
           )}
         </Card>
+        </>
+        )}
 
         <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.lg, flexWrap: 'wrap' }}>
           <Button kind="ghost" title="Cancel" onPress={() => router.back()} style={{ flex: 1 }} />
-          <Button kind="secondary" title="Save and send now" onPress={() => save(true)} disabled={busy} style={{ flex: 2 }} />
+          {assigned ? null : <Button kind="secondary" title="Save and send now" onPress={() => save(true)} disabled={busy} style={{ flex: 2 }} />}
           <Button title={busy ? 'Saving…' : 'Save alert'} onPress={() => save(false)} disabled={busy} style={{ flex: 2 }} />
         </View>
         {record ? <Button kind="ghost" title="Delete alert" onPress={remove} style={{ marginTop: spacing.md }} /> : null}

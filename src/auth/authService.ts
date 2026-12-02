@@ -110,6 +110,52 @@ export async function signIn(): Promise<void> {
   await tokenManager.setTokens(toTokenSet(tokens));
 }
 
+let preparedConsent: AuthSession.AuthRequest | null = null;
+
+/**
+ * Asks the signed-in user, once, to allow an extra permission (e.g. Mail.Send for "Email
+ * report"). Asked only when the feature is first used, so signing in keeps working even where
+ * the permission needs an admin. As with sign-in, call prepare… when the screen opens and
+ * requestConsent() straight from the button press (web pop-up rules).
+ */
+export async function prepareConsent(scopes: string[], loginHint?: string): Promise<void> {
+  const cfg = getConfig();
+  const request = new AuthSession.AuthRequest({
+    clientId: cfg.clientId,
+    scopes: [...cfg.scopes, ...scopes],
+    redirectUri: getRedirectUri(),
+    usePKCE: true,
+    extraParams: loginHint ? { login_hint: loginHint } : undefined,
+  });
+  await request.makeAuthUrlAsync(await discovery());
+  preparedConsent = request;
+}
+
+export async function requestConsent(scopes: string[], loginHint?: string): Promise<void> {
+  const cfg = getConfig();
+  if (!preparedConsent) await prepareConsent(scopes, loginHint);
+  const request = preparedConsent!;
+  preparedConsent = null;
+  const doc = await discovery();
+  const result = await request.promptAsync(doc);
+  if (result.type === 'cancel' || result.type === 'dismiss' || result.type === 'locked') throw new AuthCancelledError();
+  if (result.type !== 'success') {
+    const params = 'params' in result ? (result.params as Record<string, string>) : {};
+    throw new Error(params.error_description ?? params.error ?? 'The permission was not granted.');
+  }
+  const tokens = await AuthSession.exchangeCodeAsync(
+    {
+      clientId: cfg.clientId,
+      code: result.params.code ?? '',
+      redirectUri: request.redirectUri,
+      scopes: [...cfg.scopes, ...scopes],
+      extraParams: { code_verifier: request.codeVerifier ?? '' },
+    },
+    doc,
+  );
+  await tokenManager.setTokens(toTokenSet(tokens));
+}
+
 export async function signOutTokens(): Promise<void> {
   await tokenManager.clear();
   if (Platform.OS === 'web') prepared = null;

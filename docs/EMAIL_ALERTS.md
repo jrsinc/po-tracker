@@ -105,3 +105,26 @@ Run it on **one** always-on PC only. Two PCs would send every email twice. After
 - **When an email can't be sent**, the reason shows on the alert in the app:
   - Other emails in the same run still go out.
   - If none went out, the next hourly run tries again.
+
+## Alerts when a line is assigned
+
+- In the alert editor, under **4. When**, choose **When a line is assigned to someone**, and pick the person column (for example Account Manager) under **3. Who gets it**.
+- Every hourly run compares who is on each line with the previous run:
+  - A person newly put on a line gets an email listing the lines just assigned to them.
+  - A new line created with a person counts as an assignment too.
+  - Conditions are optional. Add, for example, Status is "Active" to email only those assignments.
+- **The first run only records who is on each line**; emails start with the next change.
+- The record is kept in a column called **AlertState** in the "PO Tracker Alerts" list. The app adds this column when you save an assignment alert. Lists created before this version get it the same way.
+- **The production PC needs the new sender** for this. Rebuild it with `npm run alerts:package` and run the installer on that PC again.
+
+## Emailing a report by hand (from the app)
+
+- This is separate from the alerts. The **Email** button on a report sends from **your own** mailbox, and a copy stays in your Sent Items.
+- **The first time**, the app asks you to allow "Send mail as you" (the Microsoft permission Mail.Send).
+  - If your organisation blocks this, an Entra admin approves Mail.Send (delegated) for the PO Tracker app once.
+  - Signing in doesn't need this permission, so the rest of the app works either way.
+- You choose what the email contains: the table in the email body, the Excel file attached, or both. Over 500 lines, only the Excel file has them.
+- **For a report grouped by Account Manager**, you can choose **Each account manager: their own lines**:
+  - Each one gets a separate email with only their lines.
+  - CC applies to every email.
+- **Schedule email** on a report opens a new alert with the same lines and columns: every Monday at 7, each account manager gets their own lines. Change the days and time before saving.

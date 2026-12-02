@@ -11,7 +11,19 @@ export const ALERT_COLUMNS = {
   lastSent: 'LastSent',
   lastResult: 'LastResult',
   sendNow: 'SendNow',
+  /** Assignment alerts: who was on each line at the last check. */
+  state: 'AlertState',
 } as const;
+
+const STATE_COLUMN = { name: ALERT_COLUMNS.state, text: { allowMultipleLines: true, textType: 'plain' } };
+
+/** The alerts list was created before the AlertState column existed. */
+export class AlertStateColumnMissingError extends Error {
+  constructor() {
+    super('The alerts list needs one more column. Open this alert in the app and save it once.');
+    this.name = 'AlertStateColumnMissingError';
+  }
+}
 
 export class AlertsListMissingError extends Error {
   constructor() {
@@ -33,6 +45,7 @@ function toRecord(it: GraphListItem): AlertRecord {
     lastSent: typeof f[ALERT_COLUMNS.lastSent] === 'string' ? (f[ALERT_COLUMNS.lastSent] as string) : null,
     lastResult: typeof f[ALERT_COLUMNS.lastResult] === 'string' ? (f[ALERT_COLUMNS.lastResult] as string) : null,
     sendNow: f[ALERT_COLUMNS.sendNow] === true,
+    state: typeof f[ALERT_COLUMNS.state] === 'string' ? (f[ALERT_COLUMNS.state] as string) : null,
   };
 }
 
@@ -85,10 +98,30 @@ export class AlertsApi {
           { name: ALERT_COLUMNS.lastSent, text: {} },
           { name: ALERT_COLUMNS.lastResult, text: { allowMultipleLines: true, textType: 'plain' } },
           { name: ALERT_COLUMNS.sendNow, boolean: {} },
+          STATE_COLUMN,
         ],
       },
     });
     this.listId = created.id;
+  }
+
+  /** Adds columns added in later versions (AlertState) to an existing alerts list. */
+  async ensureColumns(): Promise<void> {
+    if (!(await this.connect())) throw new AlertsListMissingError();
+    const cols = await this.http.request<{ value: { name: string }[] }>(`${this.base}/columns?$select=name`);
+    if (!cols.value.some((c) => c.name === ALERT_COLUMNS.state)) {
+      await this.http.request(`${this.base}/columns`, { method: 'POST', body: STATE_COLUMN });
+    }
+  }
+
+  /** Sender: records who is on each line now (assignment alerts). */
+  async saveState(id: string, state: string): Promise<void> {
+    try {
+      await this.http.request(`${this.base}/items/${id}/fields`, { method: 'PATCH', body: { [ALERT_COLUMNS.state]: state } });
+    } catch (e) {
+      if (e instanceof GraphError && e.status === 400 && /AlertState/i.test(e.message)) throw new AlertStateColumnMissingError();
+      throw e;
+    }
   }
 
   async all(): Promise<AlertRecord[]> {

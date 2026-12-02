@@ -33,6 +33,14 @@ export interface AlertRule {
   sendEmpty: boolean;
   /** Optional message shown above the table. */
   message?: string;
+  /**
+   * 'schedule' (default): on the chosen days and hour.
+   * 'assigned': whenever a line gets a new person in the person column (checked every hour);
+   * that person gets an email with the lines newly assigned to them.
+   */
+  trigger?: 'schedule' | 'assigned';
+  /** Only lines where at least one of the columns is empty (as in reports). */
+  missingOnly?: boolean;
 }
 
 /** A rule as stored in SharePoint, with what the sender records. */
@@ -43,6 +51,8 @@ export interface AlertRecord {
   /** Set from the app: the sender sends it at its next run (within the hour). */
   sendNow: boolean;
   lastResult: string | null;
+  /** 'assigned' alerts: who was on each line at the last check (see assignmentChanges). */
+  state?: string | null;
 }
 
 export interface Recipient {
@@ -111,6 +121,14 @@ export function alertTemplates(schema: Schema): AlertRule[] {
       days: [1, 2, 3, 4, 5],
       hour: 7,
     },
+    {
+      ...newAlertRule(),
+      name: 'New assignment: email the account manager',
+      trigger: 'assigned',
+      columns: remarks,
+      personField: manager?.name,
+      message: 'These lines were just assigned to you.',
+    },
   ];
   return out;
 }
@@ -134,6 +152,8 @@ export function normalizeRule(raw: Partial<AlertRule> & { id?: string; name?: st
     attachExcel: raw.attachExcel !== false,
     sendEmpty: !!raw.sendEmpty,
     personField: raw.personField || undefined,
+    trigger: raw.trigger === 'assigned' ? 'assigned' : undefined,
+    missingOnly: raw.missingOnly ? true : undefined,
   };
 }
 
@@ -160,6 +180,10 @@ export function invalidEmails(text: string): string[] {
 export function validateRule(rule: AlertRule, schema: Schema): string[] {
   const errors: string[] = [];
   if (!rule.name.trim()) errors.push('Give the alert a name.');
+  if (rule.trigger === 'assigned') {
+    if (!rule.personField) errors.push('Choose the person column (e.g. Account Manager): that person is emailed when a line is assigned to them.');
+    return errors;
+  }
   if (!rule.conditions.conditions.some((c) => isComplete(c, schema))) errors.push('Add at least one condition.');
   if (!rule.personField && !rule.emails.length) errors.push('Choose who gets it: a person column, email addresses, or both.');
   if (!rule.days.length) errors.push('Pick at least one day.');
@@ -199,8 +223,10 @@ export function stamp(now: number, timeZone: string): string {
  * after the chosen hour (so a missed run still sends later that day).
  */
 export function isDue(rec: AlertRecord, now: number, timeZone: string): 'now' | 'scheduled' | null {
-  if (rec.sendNow) return 'now';
   const r = rec.rule;
+  // Assignment alerts are checked on every run instead (sendDueAlerts).
+  if (r.trigger === 'assigned') return null;
+  if (rec.sendNow) return 'now';
   if (!r.enabled) return null;
   const t = localTime(now, timeZone);
   if (!r.days.includes(t.day) || t.hour < r.hour) return null;
@@ -215,6 +241,7 @@ export function hourLabel(h: number): string {
 
 /** "Every Monday at 7:00 AM", "Mon–Fri at 7:00 AM", "Mon, Wed at 2:00 PM". */
 export function describeSchedule(rule: AlertRule): string {
+  if (rule.trigger === 'assigned') return 'When a line is assigned (checked every hour)';
   const at = `at ${hourLabel(rule.hour)}`;
   const d = [...rule.days].sort();
   if (d.length === 7) return `Every day ${at}`;
@@ -230,6 +257,7 @@ function toReport(rule: AlertRule, grouped: boolean): Report {
     conditions: rule.conditions,
     columns: rule.columns,
     groupBy: grouped ? rule.personField : undefined,
+    missingOnly: rule.missingOnly,
   };
 }
 
@@ -255,21 +283,13 @@ function cellHtml(item: LocalItem, def: FieldDef, ctx: ValueContext): string {
   return `<td style="${td}">${esc(text)}</td>`;
 }
 
-/** Email body with inline styles (Outlook, Gmail and phones). */
-export function alertEmailHtml(opts: {
-  rule: AlertRule;
-  greeting: string;
-  rows: LocalItem[];
-  schema: Schema;
-  ctx: ValueContext;
-  grouped: boolean;
-  appUrl?: string;
-  dateText: string;
-}): string {
-  const { rule, rows, schema, ctx, grouped } = opts;
-  const report = toReport(rule, grouped);
-  const groups = grouped ? groupReport(rows, report, schema, ctx) : [];
-  const defs = reportDefs(report, schema).filter((d) => !groups.length || d.name !== rule.personField);
+/**
+ * The lines as an HTML table with inline styles (email clients ignore <style>), grouped when the
+ * report has a group-by column. Shared by alert emails and "Email report".
+ */
+export function emailTableHtml(rows: LocalItem[], report: Report, schema: Schema, ctx: ValueContext): string {
+  const groups = report.groupBy ? groupReport(rows, report, schema, ctx) : [];
+  const defs = reportDefs(report, schema).filter((d) => !groups.length || d.name !== report.groupBy);
   const th = 'background:#1F4E79;color:#FFFFFF;text-align:left;padding:6px 7px;font-size:12px;border:1px solid #1F4E79;';
   const head = `<tr><th style="${th}">#</th>${defs.map((d) => `<th style="${th}">${esc(d.label)}</th>`).join('')}</tr>`;
   const line = (r: LocalItem, i: number) =>
@@ -289,10 +309,27 @@ export function alertEmailHtml(opts: {
   } else {
     body = rows.map(line).join('');
   }
-  const summary = describeConditions(rule.conditions, schema, ctx);
-  const table = rows.length
+  return rows.length
     ? `<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%;font-family:Segoe UI,Arial,sans-serif;">${head}${body}</table>`
     : `<p style="font-size:14px;color:#15803D;"><b>Nothing to report:</b> no lines match right now.</p>`;
+}
+
+export const escHtml = esc;
+
+/** Email body with inline styles (Outlook, Gmail and phones). */
+export function alertEmailHtml(opts: {
+  rule: AlertRule;
+  greeting: string;
+  rows: LocalItem[];
+  schema: Schema;
+  ctx: ValueContext;
+  grouped: boolean;
+  appUrl?: string;
+  dateText: string;
+}): string {
+  const { rule, rows, schema, ctx, grouped } = opts;
+  const table = emailTableHtml(rows, toReport(rule, grouped), schema, ctx);
+  const summary = describeConditions(rule.conditions, schema, ctx);
   return `<!doctype html><html><body style="margin:0;padding:16px;font-family:Segoe UI,Arial,sans-serif;color:#111111;">
 <h2 style="margin:0 0 4px;color:#1F4E79;font-size:20px;">${esc(rule.name)}</h2>
 <div style="color:#555555;font-size:13px;margin-bottom:12px;">${esc(opts.dateText)} · ${rows.length} line${rows.length === 1 ? '' : 's'}${summary ? ` · ${esc(summary)}` : ''}</div>
@@ -329,9 +366,11 @@ export function buildAlertMessages(opts: {
   appUrl?: string;
   /** Skip building Excel files (previews). */
   noAttachments?: boolean;
+  /** The lines to send, already chosen (assignment alerts); otherwise the rule's conditions pick them. */
+  rows?: LocalItem[];
 }): { messages: AlertMessage[]; rows: LocalItem[]; noEmail: { name: string; count: number }[] } {
   const { rule, schema, ctx, now } = opts;
-  const rows = runReport(opts.items, toReport(rule, !!rule.personField), schema, ctx);
+  const rows = opts.rows ?? runReport(opts.items, toReport(rule, !!rule.personField), schema, ctx);
   const date = new Date(now);
   const dateText = date.toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: ctx.timeZone });
   const ymd = localTime(now, ctx.timeZone).ymd;
@@ -386,4 +425,45 @@ export function toBase64(bytes: Uint8Array): string {
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);
+}
+
+/** Person lookup ids on a line (a person column can allow several people). */
+function personIds(item: LocalItem, def: FieldDef): string[] {
+  const raw = readRaw(item.fields, def);
+  if (raw === null || raw === undefined || raw === '') return [];
+  const list = Array.isArray(raw) ? raw : String(raw).split(/[,;]/);
+  return list.map((x) => String(x).trim()).filter(Boolean);
+}
+
+/**
+ * Assignment alerts: compares who is on each line now with the last check.
+ * State format: "v1|<item id>:<person id>[+<person id>],..." (small enough for a text column).
+ * Returns the lines newly assigned to someone (a new person on an existing line, or a new line
+ * with a person), or null on the first check, which only records the current state.
+ */
+export function assignmentChanges(
+  items: LocalItem[],
+  personDef: FieldDef,
+  prevState: string | null | undefined,
+): { state: string; assigned: { item: LocalItem; people: string[] }[] | null } {
+  const now = new Map<string, string[]>();
+  for (const it of items) {
+    const ids = personIds(it, personDef);
+    if (it.spId && ids.length) now.set(it.spId, ids);
+  }
+  const state = 'v1|' + [...now].map(([id, p]) => `${id}:${p.join('+')}`).join(',');
+  if (!prevState?.startsWith('v1|')) return { state, assigned: null };
+  const prev = new Map<string, string[]>();
+  for (const part of prevState.slice(3).split(',')) {
+    const [id, p] = part.split(':');
+    if (id && p) prev.set(id, p.split('+'));
+  }
+  const byId = new Map(items.map((i) => [i.spId, i]));
+  const assigned: { item: LocalItem; people: string[] }[] = [];
+  for (const [id, ids] of now) {
+    const before = prev.get(id) ?? [];
+    const added = ids.filter((x) => !before.includes(x));
+    if (added.length) assigned.push({ item: byId.get(id)!, people: added });
+  }
+  return { state, assigned };
 }

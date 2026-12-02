@@ -1,5 +1,6 @@
 import {
   alertTemplates,
+  assignmentChanges,
   buildAlertMessages,
   cleanEmails,
   describeSchedule,
@@ -136,19 +137,21 @@ describe('messages', () => {
 });
 
 describe('sender', () => {
-  function setup(records: AlertRecord[], failFor?: string) {
+  function setup(records: AlertRecord[], failFor?: string, data: LocalItem[] = items) {
     const sent: GraphMailMessage[] = [];
     const marks: { id: string; at?: string; result: string }[] = [];
+    const states: { id: string; state: string }[] = [];
     let loads = 0;
     const deps = {
       alerts: {
         all: async () => records,
         markSent: async (id: string, at: string, result: string) => void marks.push({ id, at, result }),
         markResult: async (id: string, result: string) => void marks.push({ id, result }),
+        saveState: async (id: string, state: string) => void states.push({ id, state }),
       },
       loadData: async () => {
         loads++;
-        return { schema, items, people };
+        return { schema, items: data, people };
       },
       sendMail: async (m: GraphMailMessage) => {
         if (m.message.toRecipients[0]!.emailAddress.address === failFor) throw new Error('Mailbox not found');
@@ -158,7 +161,7 @@ describe('sender', () => {
       timeZone: TZ,
       appUrl: 'https://po.example.com',
     };
-    return { deps, sent, marks, loads: () => loads };
+    return { deps, sent, marks, states, loads: () => loads };
   }
 
   it('sends due alerts with the Excel attached and records the run', async () => {
@@ -191,5 +194,57 @@ describe('sender', () => {
     const none = setup([{ rule, lastSent: null, sendNow: true, lastResult: null }], 'ved@example.com');
     await sendDueAlerts(none.deps);
     expect(none.marks).toEqual([{ id: '13', result: expect.stringMatching(/^Failed: 0 of 1 email\(s\) sent/) }]);
+  });
+
+  const assignedRule: AlertRule = { ...alertTemplates(schema)[2]!, id: '20' };
+
+  it('assignment alert: first run only records who is on each line', async () => {
+    const t = setup([{ rule: assignedRule, lastSent: null, sendNow: false, lastResult: null, state: null }]);
+    await sendDueAlerts(t.deps);
+    expect(t.sent).toHaveLength(0);
+    expect(t.states).toEqual([{ id: '20', state: 'v1|1:7,2:9,3:7,4:7,6:11' }]);
+    expect(t.marks[0]!.result).toContain('Watching 6 line(s)');
+  });
+
+  it('assignment alert: emails the new person their newly assigned lines', async () => {
+    const changed = items.map((i) =>
+      i.spId === '2' ? { ...i, fields: { ...i.fields, AccountManagerLookupId: '7' } } : i.spId === '5' ? { ...i, fields: { ...i.fields, AccountManagerLookupId: '9' } } : i,
+    );
+    const added = [...changed, item('7', { Title: '907', Status: 'Active', AccountManagerLookupId: '7' })];
+    const t = setup([{ rule: assignedRule, lastSent: null, sendNow: false, lastResult: null, state: 'v1|1:7,2:9,3:7,4:7,6:11' }], undefined, added);
+    await sendDueAlerts(t.deps);
+    const to = (m: GraphMailMessage) => m.message.toRecipients[0]!.emailAddress.address;
+    expect(t.sent.map(to).sort()).toEqual(['pat@example.com', 'ved@example.com']);
+    const pat = t.sent.find((m) => to(m) === 'pat@example.com')!;
+    expect(pat.message.subject).toBe('New assignment: email the account manager: 2 lines');
+    expect(pat.message.body.content).toContain('902');
+    expect(pat.message.body.content).toContain('907');
+    expect(pat.message.body.content).not.toContain('901');
+    expect(pat.message.body.content).toContain('When a line is assigned');
+    expect(t.marks[0]!.result).toContain('2 of 2 email(s) sent, 3 line(s) (new assignments)');
+    expect(t.states[0]!.state).toBe('v1|1:7,2:7,3:7,4:7,5:9,6:11,7:7');
+
+    // Next run with nothing changed: no email, nothing written.
+    const again = setup([{ rule: assignedRule, lastSent: null, sendNow: false, lastResult: null, state: t.states[0]!.state }], undefined, added);
+    await sendDueAlerts(again.deps);
+    expect(again.sent).toHaveLength(0);
+    expect(again.states).toHaveLength(0);
+  });
+
+  it('assignment alert: conditions narrow which assignments are emailed', async () => {
+    const rule: AlertRule = { ...assignedRule, conditions: monday.conditions };
+    const prev = assignmentChanges(items, schema.byName.AccountManager!, null).state;
+    const changed = items.map((i) => (i.spId === '4' || i.spId === '2' ? { ...i, fields: { ...i.fields, AccountManagerLookupId: '9' } } : i));
+    const t = setup([{ rule, lastSent: null, sendNow: false, lastResult: null, state: prev }], undefined, changed);
+    await sendDueAlerts(t.deps);
+    // Line 4 is Completed, so only line 2... which was already Ved's: nothing new to send.
+    expect(t.sent).toHaveLength(0);
+    expect(t.states).toHaveLength(1);
+  });
+
+  it('assignment alerts need only a person column', () => {
+    expect(validateRule(assignedRule, schema)).toEqual([]);
+    expect(validateRule({ ...assignedRule, personField: undefined }, schema)).toHaveLength(1);
+    expect(isDue({ rule: assignedRule, lastSent: null, sendNow: true, lastResult: null }, MON_0730, TZ)).toBeNull();
   });
 });

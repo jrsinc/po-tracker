@@ -157,6 +157,14 @@ export default function ReportScreen() {
             <Button compact kind="secondary" title="Export Excel" onPress={onExcel} disabled={!rows.length} />
             <Button compact kind="secondary" title={Platform.OS === 'web' ? 'Print / PDF' : 'PDF'} onPress={onPrint} disabled={!rows.length} />
             <Button compact kind="ghost" title="CSV" onPress={onExport} disabled={!rows.length} />
+            <Button
+              compact
+              kind="secondary"
+              title="Email"
+              onPress={() => router.push({ pathname: '/report/email', params: only ? { id: report.id, group: only } : { id: report.id } })}
+              disabled={!rows.length}
+            />
+            <Button compact kind="ghost" title="Schedule email" onPress={() => router.push({ pathname: '/alert/edit', params: { fromReport: report.id } })} />
             {report.builtIn ? (
               <Button compact kind="ghost" title="Copy and change" onPress={onCopy} />
             ) : (

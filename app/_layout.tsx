@@ -126,6 +126,7 @@ function Root() {
             <Stack.Screen name="po/[id]/edit" options={{ title: 'Edit PO', presentation: 'modal', headerLeft: () => <HeaderBack close fallback={poHref} /> }} />
             <Stack.Screen name="po/[id]/documents" options={{ title: 'Documents', headerLeft: () => <HeaderBack fallback={poHref} /> }} />
             <Stack.Screen name="report/[id]" options={{ title: 'Report', headerLeft: () => <HeaderBack fallback="/reports" /> }} />
+            <Stack.Screen name="report/email" options={{ title: 'Email report', presentation: 'modal', headerLeft: () => <HeaderBack close fallback="/reports" /> }} />
             <Stack.Screen name="report/edit" options={{ title: 'Report', presentation: 'modal', headerLeft: () => <HeaderBack close fallback="/reports" /> }} />
             <Stack.Screen name="alert/edit" options={{ title: 'Alert', presentation: 'modal', headerLeft: () => <HeaderBack close fallback="/alerts" /> }} />
             <Stack.Screen name="tools/rename-folders" options={{ title: 'Rename document folders', headerLeft: () => <HeaderBack fallback="/settings" /> }} />
