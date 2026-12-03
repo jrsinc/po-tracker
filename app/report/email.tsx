@@ -163,6 +163,11 @@ function Form(props: {
       if (failed.length) {
         setErrors([`${sent} of ${mails.length} email(s) sent. Not sent:`, ...failed]);
       } else {
+        await services.logActivity({
+          action: 'Report emailed',
+          po: props.report.name,
+          details: mails.map((m) => [...m.mail.message.toRecipients, ...(m.mail.message.ccRecipients ?? [])].map((r) => r.emailAddress.address).join(', ')).join(' | '),
+        });
         notify('Email sent', `${sent === 1 ? '1 email' : `${sent} emails`} sent. Copies are in your Outlook Sent Items.`);
         router.back();
       }

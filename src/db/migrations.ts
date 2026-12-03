@@ -115,6 +115,19 @@ export const MIGRATIONS: string[] = [
   `,
   // v-next: values the fields had before a queued update (to tell real conflicts from version bumps)
   'ALTER TABLE outbox ADD COLUMN base_json TEXT;',
+  // Activity log waiting to be uploaded to the "PO Tracker Activity" list. Not cleared on
+  // sign-out (each row names who did it), so nothing is lost when someone signs out offline.
+  `
+  CREATE TABLE IF NOT EXISTS audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at INTEGER NOT NULL,
+    who TEXT,
+    action TEXT NOT NULL,
+    po TEXT,
+    details TEXT,
+    level TEXT NOT NULL DEFAULT 'info'
+  );
+  `,
 ];
 
 export async function migrate(db: SqlDriver): Promise<void> {

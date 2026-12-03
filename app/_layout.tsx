@@ -129,6 +129,7 @@ function Root() {
             <Stack.Screen name="report/email" options={{ title: 'Email report', presentation: 'modal', headerLeft: () => <HeaderBack close fallback="/reports" /> }} />
             <Stack.Screen name="report/edit" options={{ title: 'Report', presentation: 'modal', headerLeft: () => <HeaderBack close fallback="/reports" /> }} />
             <Stack.Screen name="alert/edit" options={{ title: 'Alert', presentation: 'modal', headerLeft: () => <HeaderBack close fallback="/alerts" /> }} />
+            <Stack.Screen name="tools/activity" options={{ title: 'Activity log', headerLeft: () => <HeaderBack fallback="/settings" /> }} />
             <Stack.Screen name="tools/rename-folders" options={{ title: 'Rename document folders', headerLeft: () => <HeaderBack fallback="/settings" /> }} />
             <Stack.Screen name="conflict/[outboxId]" options={{ title: 'Resolve conflict', headerLeft: () => <HeaderBack fallback="/sync" /> }} />
             <Stack.Screen name="sign-in" options={{ headerShown: false }} />

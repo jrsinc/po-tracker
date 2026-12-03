@@ -36,9 +36,32 @@ async function rebaseIfSafe(ctx: SyncContext, entry: OutboxEntry, spId: string):
   return normalizeEtag(gi.eTag) ?? normalizeEtag(gi.fields?.['@odata.etag']);
 }
 
+/**
+ * Fields saved into this entry while it was being sent (the user edited the same line again
+ * during the upload): what is in the entry now but was not part of the request.
+ */
+function editedSince(sent: FieldValues, current: FieldValues): FieldValues {
+  const out: FieldValues = {};
+  for (const [k, v] of Object.entries(current)) if (!(k in sent) || !same(sent[k], v)) out[k] = v;
+  return out;
+}
+
 function errorMessage(e: unknown): string {
   if (e instanceof GraphError) return `${e.status} ${e.code}: ${e.message}`;
   return e instanceof Error ? e.message : String(e);
+}
+
+/** Activity log entry for a change that did not go through. */
+async function auditProblem(ctx: SyncContext, entry: OutboxEntry, level: 'warn' | 'error', action: string, error: string): Promise<void> {
+  const item = await ctx.store.items.get(entry.itemLocalId);
+  const change = entry.op === 'update' ? ctx.describe.changes(entry.base ?? {}, entry.payload) : entry.op === 'create' ? 'New PO' : 'Delete';
+  await ctx.store.audit.add({
+    at: ctx.now(),
+    level,
+    action,
+    po: item ? ctx.describe.po(item.fields) : entry.op === 'delete' ? `SharePoint id ${String(entry.payload[DELETE_SP_ID] ?? '')}` : null,
+    details: [error, change].filter(Boolean).join(' · '),
+  });
 }
 
 /** Fetches the server version and records a conflict for the user to resolve. */
@@ -98,12 +121,21 @@ export async function syncUp(ctx: SyncContext): Promise<UpResult> {
 
     try {
       if (entry.op === 'create') {
-        const created = await list.createItem(entry.payload);
+        const sentPayload = entry.payload;
+        const created = await list.createItem(sentPayload);
         const fields = cleanFields(created.fields);
         await store.transaction(async () => {
           const local = await store.items.get(itemLocalId);
+          // Edits saved into this create while it was being sent go out as an update next.
+          const late = editedSince(sentPayload, (await store.outbox.get(entry.id))?.payload ?? sentPayload);
           await remapTempId(store, itemLocalId, created.id);
           await store.outbox.remove(entry.id);
+          if (Object.keys(late).length) {
+            const base: FieldValues = {};
+            for (const k of Object.keys(late)) base[k] = fields[k] ?? null;
+            await store.outbox.add({ itemLocalId: created.id, op: 'update', payload: late, baseEtag: normalizeEtag(created.eTag), base, now: ctx.now() });
+          }
+          await store.audit.add({ at: ctx.now(), action: 'New PO saved to SharePoint', po: ctx.describe.po({ ...fields, ...(local?.fields ?? {}) }), details: `SharePoint id ${created.id}` });
           const remaining = await store.outbox.forItem(created.id);
           await store.items.upsert(
             {
@@ -131,33 +163,49 @@ export async function syncUp(ctx: SyncContext): Promise<UpResult> {
           blocked.add(itemLocalId);
           continue;
         }
+        const sentPayload = entry.payload;
         let res: FieldValues;
+        let rebasedNote = '';
         try {
-          res = await list.updateFields(item.spId, entry.payload, normalizeEtag(entry.baseEtag));
+          res = await list.updateFields(item.spId, sentPayload, normalizeEtag(entry.baseEtag));
         } catch (e) {
           const rebased = isVersionMismatch(e) ? await rebaseIfSafe(ctx, entry, item.spId) : null;
           if (!rebased) throw e;
           // Only the version moved on; nobody changed these fields. Send again on the new version.
-          res = await list.updateFields(item.spId, entry.payload, rebased);
+          res = await list.updateFields(item.spId, sentPayload, rebased);
+          rebasedNote = ' (the line had changed in SharePoint, but not these columns)';
         }
         const newEtag = normalizeEtag(res?.['@odata.etag']);
         await store.transaction(async () => {
-          await store.outbox.remove(entry.id);
+          // Re-read: the user may have saved this line again while the request was on its way.
+          const now = (await store.items.get(itemLocalId)) ?? item;
+          const queued = await store.outbox.get(entry.id);
+          const late = editedSince(sentPayload, queued?.payload ?? sentPayload);
+          if (Object.keys(late).length) {
+            // Keep only the late edits, based on the version just written; sent on the next run.
+            const base: FieldValues = {};
+            for (const k of Object.keys(late)) base[k] = queued?.base?.[k] ?? null;
+            await store.outbox.setPayload(entry.id, late, base);
+            await store.outbox.retry(entry.id, newEtag);
+          } else {
+            await store.outbox.remove(entry.id);
+          }
           const remaining = await store.outbox.forItem(itemLocalId);
-          const fields = { ...item.fields, ...cleanFields(res) };
+          const fields = { ...now.fields, ...cleanFields(res) };
           await store.items.upsert(
             {
-              ...item,
-              fields: remaining.length ? item.fields : fields,
-              etag: newEtag ?? item.etag,
+              ...now,
+              fields: remaining.length ? now.fields : fields,
+              etag: newEtag ?? now.etag,
               modifiedAt: typeof res?.Modified === 'string' ? (res.Modified as string) : new Date(ctx.now()).toISOString(),
               dirty: remaining.length > 0,
             },
-            ctx.indexer(remaining.length ? item.fields : fields),
+            ctx.indexer(remaining.length ? now.fields : fields),
           );
+          await store.audit.add({ at: ctx.now(), action: 'Saved to SharePoint', po: ctx.describe.po(fields), details: `${ctx.describe.columns(sentPayload)}${rebasedNote}` });
           // Chain later queued edits onto the version we just wrote.
           for (const r of remaining) {
-            if (r.status === 'pending' && sameEtag(r.baseEtag, entry.baseEtag)) await store.outbox.retry(r.id, newEtag);
+            if (r.id !== entry.id && r.status === 'pending' && sameEtag(r.baseEtag, entry.baseEtag)) await store.outbox.retry(r.id, newEtag);
           }
         });
         result.sent++;
@@ -175,6 +223,7 @@ export async function syncUp(ctx: SyncContext): Promise<UpResult> {
         await store.transaction(async () => {
           await store.outbox.removeForItem(itemLocalId);
           await store.items.delete(itemLocalId);
+          await store.audit.add({ at: ctx.now(), action: 'Delete saved to SharePoint', po: `SharePoint id ${spId}` });
         });
         result.sent++;
       }
@@ -190,6 +239,7 @@ export async function syncUp(ctx: SyncContext): Promise<UpResult> {
             spId,
             modified ? 'Changed in SharePoint by someone else.' : 'Deleted in SharePoint.',
           );
+          await auditProblem(ctx, entry, 'warn', modified ? 'Conflict: changed in SharePoint by someone else' : 'Conflict: deleted in SharePoint', '');
           result.conflicts++;
           blocked.add(itemLocalId);
           continue;
@@ -206,6 +256,7 @@ export async function syncUp(ctx: SyncContext): Promise<UpResult> {
         return result;
       }
       await store.outbox.markFailed(entry.id, errorMessage(e), 0);
+      await auditProblem(ctx, entry, 'error', 'SharePoint refused the change', errorMessage(e));
       result.failed++;
       blocked.add(itemLocalId);
     }

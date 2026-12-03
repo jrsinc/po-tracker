@@ -8,6 +8,7 @@ import {
   PeopleRepo,
   SyncLogRepo,
 } from './repositories/misc';
+import { AuditRepo } from './repositories/audit';
 import { OutboxRepo } from './repositories/outbox';
 import { UploadsRepo } from './repositories/uploads';
 import type { SqlDriver } from './SqlDriver';
@@ -25,6 +26,8 @@ export class LocalStore {
   readonly settings: KvRepo;
   readonly log: SyncLogRepo;
   readonly notificationLog: NotificationLogRepo;
+  /** Activity log (who did what), uploaded to SharePoint during sync. */
+  readonly audit: AuditRepo;
 
   constructor(readonly db: SqlDriver) {
     this.items = new ItemsRepo(db);
@@ -38,6 +41,7 @@ export class LocalStore {
     this.settings = new KvRepo(db, 'settings');
     this.log = new SyncLogRepo(db);
     this.notificationLog = new NotificationLogRepo(db);
+    this.audit = new AuditRepo(db);
   }
 
   transaction(fn: () => Promise<void>): Promise<void> {

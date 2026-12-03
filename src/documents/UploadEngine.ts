@@ -213,6 +213,7 @@ export class UploadEngine {
           continue;
         }
         await store.uploads.markFailed(u.id, errorMessage(e), 0);
+        await store.audit.add({ at: this.now(), level: 'error', action: 'Document upload failed', po: `Folder ${(await this.deps.folderValue(item)) ?? '?'}`, details: `${u.originalName} (${u.docType}): ${errorMessage(e)}` });
         result.failed++;
       }
     }
@@ -250,6 +251,7 @@ export class UploadEngine {
     const item = u.size <= SMALL_UPLOAD_LIMIT ? await this.uploadSmall(drive, u, path) : await this.uploadChunked(drive, u, path);
 
     await store.uploads.markDone(u.id, item.id, item.name);
+    await store.audit.add({ at: this.now(), action: 'Document uploaded', po: `Folder ${folderValue}`, details: `${item.name} → ${target}` });
     await store.docs.insert({
       folder,
       driveItemId: item.id,

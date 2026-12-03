@@ -436,3 +436,97 @@ describe('columns added in SharePoint', () => {
     expect((await engine.sync()).down?.mode).toBe('delta');
   });
 });
+
+describe('edits made while a change is being sent', () => {
+  /** Runs `during` while the server is handling the next request of the given kind. */
+  function interceptOnce(kind: 'updateFields' | 'createItem', during: () => Promise<void>) {
+    const real = server[kind].bind(server) as (...a: unknown[]) => Promise<unknown>;
+    let done = false;
+    (server as unknown as Record<string, unknown>)[kind] = async (...args: unknown[]) => {
+      const res = await real(...args);
+      if (!done) {
+        done = true;
+        await during();
+      }
+      return res;
+    };
+  }
+
+  it('keeps an edit to the same line saved during the upload and sends it next', async () => {
+    await seed(1);
+    await engine.sync();
+    const local = (await store.items.getBySpId('1'))!;
+    await engine.updateItem(local.localId, { Status: 'Ready to Ship' });
+    interceptOnce('updateFields', () => engine.updateItem(local.localId, { CustomerPO: 'PO-NEW' }));
+    await engine.sync();
+
+    // Not lost locally...
+    const after = (await store.items.getBySpId('1'))!;
+    expect(after.fields.CustomerPO).toBe('PO-NEW');
+    expect(after.fields.Status).toBe('Ready to Ship');
+    expect(after.dirty).toBe(true);
+    // ...and sent with the next sync.
+    await engine.sync();
+    expect(server.items.get('1')!.fields.CustomerPO).toBe('PO-NEW');
+    expect(server.items.get('1')!.fields.Status).toBe('Ready to Ship');
+    expect((await store.items.getBySpId('1'))!.dirty).toBe(false);
+    expect(await store.outbox.all()).toEqual([]);
+  });
+
+  it('keeps an edit to a new line saved while the line is being created', async () => {
+    const id = await engine.createItem({ Title: '950', Status: 'Active' });
+    interceptOnce('createItem', () => engine.updateItem(id, { CustomerPO: 'PO-950' }));
+    await engine.sync();
+    await engine.sync();
+    const spId = [...server.items.keys()][0]!;
+    expect(server.items.get(spId)!.fields.CustomerPO).toBe('PO-950');
+    expect((await store.items.getBySpId(spId))!.fields.CustomerPO).toBe('PO-950');
+    expect(await store.outbox.all()).toEqual([]);
+  });
+});
+
+describe('activity log', () => {
+  const events = async () => (await store.audit.pending(100)).map((e) => ({ action: e.action, po: e.po, details: e.details, level: e.level, who: e.who }));
+
+  it('records the edit with before and after, and that SharePoint saved it', async () => {
+    await seed(1);
+    await engine.sync();
+    store.audit.actor = 'Pat Shah <pat@example.com>';
+    const local = (await store.items.getBySpId('1'))!;
+    await engine.updateItem(local.localId, { Status: 'Completed', CustomerPO: '' });
+    await engine.sync();
+    expect(await events()).toEqual([
+      { action: 'Edited', po: '901 · Rigen Pharma', details: 'Status: Active → Completed; Customer PO #: PO-1 → (empty)', level: 'info', who: 'Pat Shah <pat@example.com>' },
+      { action: 'Saved to SharePoint', po: '901 · Rigen Pharma', details: 'Status, Customer PO #', level: 'info', who: 'Pat Shah <pat@example.com>' },
+    ]);
+  });
+
+  it('records a refused change with the SharePoint error, and a conflict', async () => {
+    await seed(2);
+    await engine.sync();
+    const one = (await store.items.getBySpId('1'))!;
+    const two = (await store.items.getBySpId('2'))!;
+    await engine.updateItem(one.localId, { Status: 'Stored' });
+    await engine.updateItem(two.localId, { CustomerPO: 'MINE' });
+    server.serverEdit('2', { CustomerPO: 'THEIRS' });
+    server.failNext('update', new GraphError(400, 'invalidRequest', 'Bad value'));
+    await engine.sync();
+    const all = await events();
+    expect(all.find((e) => e.action === 'SharePoint refused the change')).toMatchObject({
+      level: 'error',
+      po: '901 · Rigen Pharma',
+      details: '400 invalidRequest: Bad value · Status: Active → Stored',
+    });
+    expect(all.find((e) => e.action.startsWith('Conflict'))).toMatchObject({ level: 'warn', po: '902 · Rigen Pharma', action: 'Conflict: changed in SharePoint by someone else' });
+  });
+
+  it('records new and deleted POs', async () => {
+    const id = await engine.createItem({ Title: '950', Status: 'Active' });
+    await engine.sync();
+    const spId = [...server.items.keys()][0]!;
+    await engine.deleteItem(spId);
+    await engine.sync();
+    expect((await events()).map((e) => e.action)).toEqual(['Created PO', 'New PO saved to SharePoint', 'Deleted PO', 'Delete saved to SharePoint']);
+    expect(id).toBeTruthy();
+  });
+});

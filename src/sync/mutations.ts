@@ -27,6 +27,7 @@ export async function createLocalItem(ctx: SyncContext, fields: FieldValues): Pr
       ctx.indexer(fields),
     );
     await store.outbox.add({ itemLocalId: localId, op: 'create', payload: fields, baseEtag: null, now: ctx.now() });
+    await store.audit.add({ at: ctx.now(), action: 'Created PO', po: ctx.describe.po(fields), details: ctx.describe.changes({}, fields) });
   });
   return localId;
 }
@@ -56,6 +57,7 @@ export async function updateLocalItem(ctx: SyncContext, localId: string, patch: 
     } else {
       await store.outbox.add({ itemLocalId: localId, op: 'update', payload: patch, baseEtag: item.etag, base: before, now: ctx.now() });
     }
+    await store.audit.add({ at: ctx.now(), action: 'Edited', po: ctx.describe.po(fields), details: ctx.describe.changes(before, patch) });
   });
 }
 
@@ -89,6 +91,7 @@ export async function deleteLocalItem(ctx: SyncContext, localId: string): Promis
       }
     }
     await store.items.delete(localId);
+    await store.audit.add({ at: ctx.now(), action: 'Deleted PO', po: ctx.describe.po(item.fields), details: item.spId ? `SharePoint id ${item.spId}` : 'Never saved to SharePoint' });
   });
   return cancelledUploads;
 }

@@ -148,6 +148,15 @@ export default function Settings() {
         </Txt>
       </Card>
 
+      <SectionHeader title="Activity log" />
+      <Card>
+        <Txt size={14}>
+          See who changed what, from which device, and whether SharePoint saved it, refused it or reported a conflict. Filter by person, PO and period,
+          and export to Excel.
+        </Txt>
+        <Button kind="secondary" title="Open activity log" onPress={() => router.push('/tools/activity')} style={{ marginTop: spacing.md }} />
+      </Card>
+
       <SectionHeader title="Document folders" />
       <Card>
         <Txt size={14}>

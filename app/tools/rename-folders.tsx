@@ -70,6 +70,12 @@ export default function RenameFolders() {
       for (const row of todo) {
         if (stop.current) break;
         const res: RenameRow = await applyFolderRename(drive, plan.base, row);
+        await services.logActivity({
+          level: res.status === 'failed' ? 'error' : 'info',
+          action: res.status === 'failed' ? 'Folder rename failed' : 'Folder renamed',
+          po: `Folder ${row.folder}`,
+          details: `${row.current.join(', ')} → ${res.target}${res.note ? ` · ${res.note}` : ''}`,
+        });
         rows = rows.map((r) => (r.folder === row.folder ? res : r));
         setPlan({ ...plan, rows });
         setProgress(++n);

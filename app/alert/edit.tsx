@@ -101,6 +101,7 @@ function Editor({ start, record, schema, ctx }: { start: AlertRule; record?: Ale
       // Assignment alerts keep their "who was on each line" in a column added after the first version.
       if (current.trigger === 'assigned') await api.ensureColumns();
       const id = await api.save({ ...current, name: current.name.trim() });
+      await services.logActivity({ action: record ? 'Alert changed' : 'Alert created', po: current.name.trim(), details: `${describeSchedule(current)}${sendNow ? ' · send now' : ''}` });
       if (sendNow) await api.requestSendNow(id);
       if (sendNow) notify('Saved', 'The alert will be sent at the next hourly run of the email sender.');
       router.back();
@@ -116,6 +117,7 @@ function Editor({ start, record, schema, ctx }: { start: AlertRule; record?: Ale
     if (!(await confirm('Delete this alert?', `“${record.rule.name}” stops sending and is removed for everyone. No PO data is changed.`, 'Delete', true))) return;
     try {
       await (await services.getAlerts()).remove(record.rule.id);
+      await services.logActivity({ action: 'Alert deleted', po: record.rule.name });
       router.back();
     } catch (e) {
       setErrors([errorText(e)]);

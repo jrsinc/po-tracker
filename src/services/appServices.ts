@@ -23,6 +23,8 @@ import {
   type RuleContext,
 } from '../notifications/rules';
 import { AlertsApi } from '../alerts/alertsList';
+import { ActivityApi } from '../audit/activityList';
+import { deviceLabel, personLabel } from '../audit/device';
 import { todayYmd } from '../schema/dates';
 import { fieldKey } from '../schema/values';
 import { poFolderLabel } from '../documents/folderLabel';
@@ -60,6 +62,9 @@ export class AppServices {
   readonly uploads: UploadEngine;
   private listApi: ListsApi | null = null;
   private alertsApi: AlertsApi | null = null;
+  private activityApi: ActivityApi | null = null;
+  /** The activity list was not found: do not look again for a while. */
+  private activityMissingUntil = 0;
   private driveApi: DriveApi | null = null;
   private statusListeners = new Set<Listener>();
   private dataListeners = new Set<Listener>();
@@ -82,7 +87,7 @@ export class AppServices {
 
   constructor(readonly store: LocalStore, readonly http: GraphHttp) {
     const lazyList = this.lazyListClient();
-    this.engine = new SyncEngine({ store, list: lazyList, prepare: () => this.prepare() });
+    this.engine = new SyncEngine({ store, list: lazyList, prepare: () => this.prepare(), timeZone: getConfig().siteTimeZone });
     this.uploads = new UploadEngine({
       store,
       drive: () => this.getDrive(),
@@ -136,7 +141,10 @@ export class AppServices {
       await this.store.meta.set(META.listId, listId);
     }
     if (!(await this.store.meta.get(META.me))) {
-      await this.store.meta.setJson(META.me, await getMe(this.http));
+      const me = await getMe(this.http);
+      await this.store.meta.setJson(META.me, me);
+      this.store.audit.actor = personLabel(me);
+      await this.store.audit.add({ at: Date.now(), action: 'Signed in', details: deviceLabel() });
     }
     this.listApi = new ListsApi(this.http, siteId, listId);
   }
@@ -175,6 +183,45 @@ export class AppServices {
     await this.prepare();
     this.alertsApi = new AlertsApi(this.http, (await this.store.meta.get(META.siteId))!);
     return this.alertsApi;
+  }
+
+  /** The activity log list ("PO Tracker Activity"), online only. */
+  async getActivity(): Promise<ActivityApi> {
+    if (this.activityApi) return this.activityApi;
+    await this.prepare();
+    this.activityApi = new ActivityApi(this.http, (await this.store.meta.get(META.siteId))!);
+    return this.activityApi;
+  }
+
+  /** Records something the user did in the activity log (uploaded with the next sync). */
+  logActivity(e: { action: string; po?: string | null; details?: string | null; level?: 'info' | 'warn' | 'error' }): Promise<void> {
+    return this.store.audit.add({ at: Date.now(), ...e });
+  }
+
+  /** Who is signed in, for activity events. */
+  async loadActor(): Promise<void> {
+    this.store.audit.actor = personLabel(await this.me());
+  }
+
+  /** Uploads this device's activity events (a few hundred per sync at most). */
+  async flushActivity(force = false): Promise<void> {
+    if (!force && Date.now() < this.activityMissingUntil) return;
+    const events = await this.store.audit.pending(200);
+    if (!events.length) return;
+    const api = await this.getActivity();
+    if (!(await api.connect())) {
+      // Not created yet: keep the events on this device and look again in 30 minutes.
+      this.activityMissingUntil = Date.now() + 30 * 60_000;
+      await this.store.audit.trim();
+      return;
+    }
+    const saved = await api.add(events, deviceLabel(), personLabel(await this.me()));
+    await this.store.audit.remove(saved);
+  }
+
+  /** After the list is created in the app. */
+  activityListCreated(): void {
+    this.activityMissingUntil = 0;
   }
 
   async me(): Promise<GraphUser | null> {
@@ -242,13 +289,26 @@ export class AppServices {
    * Concurrent calls share one cycle.
    */
   runCycle(reason: SyncReason): Promise<void> {
-    if (!this.cycle) {
-      this.cycle = this.doCycle(reason).finally(() => {
-        this.cycle = null;
-      });
+    if (this.cycle) {
+      // A save (or "Sync now") during a running sync may be too late for its upload step:
+      // run once more straight after, instead of waiting for the next timer.
+      if (reason === 'local-save' || reason === 'manual') this.rerun = reason;
+      return this.cycle;
     }
+    this.cycle = (async () => {
+      let next: SyncReason | null = reason;
+      for (let i = 0; next && i < 3; i++) {
+        this.rerun = null;
+        await this.doCycle(next);
+        next = this.rerun;
+      }
+    })().finally(() => {
+      this.cycle = null;
+    });
     return this.cycle;
   }
+
+  private rerun: SyncReason | null = null;
 
   private async doCycle(reason: SyncReason): Promise<void> {
     const net = await NetInfo.fetch();
@@ -286,6 +346,13 @@ export class AppServices {
       this.setStatus({ uploading: false, uploadProgress: {} });
       await this.refreshStatus();
       this.notifyDataChanged();
+    }
+
+    try {
+      await this.flushActivity();
+    } catch (e) {
+      // The log must never break sync; events stay queued on this device.
+      await this.store.log.add('warn', `Activity log upload failed: ${e instanceof Error ? e.message : String(e)}`, Date.now());
     }
 
     try {
@@ -376,12 +443,17 @@ export class AppServices {
 
   /** Clears tokens, the local database and queued files. */
   async signOut(): Promise<void> {
+    await this.store.audit.add({ at: Date.now(), action: 'Signed out', details: deviceLabel() });
+    // Best effort; anything not sent stays queued (with the person's name) for the next sign-in.
+    await this.flushActivity(true).catch(() => undefined);
     await this.store.clearAll();
     await clearLocalFiles().catch(() => undefined);
     await signOutTokens();
     this.listApi = null;
     this.driveApi = null;
     this.alertsApi = null;
+    this.activityApi = null;
+    this.store.audit.actor = null;
     this.engine.resetCache();
     await this.refreshStatus();
     this.notifyDataChanged();
@@ -398,6 +470,7 @@ export function getServices(): Promise<AppServices> {
       const http = new GraphHttp({ getToken: (o) => tokenManager.getAccessToken(o) });
       const services = new AppServices(store, http);
       await services.refreshStatus();
+      await services.loadActor();
       // Development builds only: handle for debugging from the browser console / devtools.
       if (__DEV__) (globalThis as { __poServices?: AppServices }).__poServices = services;
       return services;

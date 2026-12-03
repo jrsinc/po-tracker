@@ -1,3 +1,4 @@
+import { auditDescriber } from '../audit/describe';
 import { SYNC_KEYS, type LocalStore } from '../db/store';
 import { normalizeEtag } from '../graph/etag';
 import { GraphError } from '../graph/http';
@@ -21,6 +22,8 @@ export interface SyncEngineDeps {
   schemaMaxAgeMs?: number;
   /** How often to re-read the site users (default 12 h). */
   peopleMaxAgeMs?: number;
+  /** Site time zone, for dates in the activity log (default Pacific). */
+  timeZone?: string;
   /** Called before each sync (e.g. to resolve site/list IDs once online). */
   prepare?: () => Promise<void>;
 }
@@ -38,6 +41,8 @@ export interface SyncReport {
  */
 export class SyncEngine {
   private schema: Schema | null = null;
+  /** Person names by lookup id, for the activity log. */
+  private names: Record<string, string> = {};
   private running: Promise<SyncReport> | null = null;
   private readonly now: () => number;
 
@@ -59,6 +64,7 @@ export class SyncEngine {
     if (!this.schema) {
       const cols = await this.deps.store.columns.all();
       this.schema = cols.length ? buildSchema(cols) : null;
+      this.names = await this.deps.store.people.nameMap();
     }
     return this.schema;
   }
@@ -70,6 +76,7 @@ export class SyncEngine {
       now: this.now,
       random: this.deps.random,
       indexer: buildIndexer(this.schema),
+      describe: auditDescriber(this.schema, { timeZone: this.deps.timeZone ?? 'America/Los_Angeles', people: this.names }),
     };
   }
 
@@ -92,6 +99,7 @@ export class SyncEngine {
     if (force || !current || this.now() - peopleLast >= (this.deps.peopleMaxAgeMs ?? 12 * 3600_000)) {
       try {
         await store.people.replaceAll(await list.getSiteUsers());
+        this.names = await store.people.nameMap();
         await store.syncState.set(SYNC_KEYS.lastPeopleSync, String(this.now()));
       } catch (e) {
         // Person names are a convenience; keep going if the user list is not readable.
@@ -165,6 +173,10 @@ export class SyncEngine {
       return { up, down, startedAt, finishedAt: this.now() };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
+      // Once per new problem, not on every retry.
+      if ((await store.syncState.get(SYNC_KEYS.lastError)) !== msg) {
+        await store.audit.add({ at: this.now(), level: 'error', action: 'Sync failed', details: msg });
+      }
       await store.syncState.set(SYNC_KEYS.lastError, msg);
       await store.log.add('error', `Sync failed: ${msg}`, this.now());
       throw e;
@@ -198,6 +210,14 @@ export class SyncEngine {
     if (!entry) return;
     await this.getSchema();
     const ctx = this.context();
+    const item = await store.items.get(entry.itemLocalId);
+    await store.audit.add({
+      at: this.now(),
+      level: 'warn',
+      action: 'Change discarded',
+      po: item ? ctx.describe.po(item.fields) : null,
+      details: [entry.lastError, entry.op === 'update' ? ctx.describe.changes(entry.base ?? {}, entry.payload) : entry.op].filter(Boolean).join(' · '),
+    });
     if (entry.op === 'create') {
       await deleteLocalItem(ctx, entry.itemLocalId);
       return;
@@ -239,6 +259,17 @@ export class SyncEngine {
     const writable = (schema?.fields ?? [])
       .filter((f) => !f.readOnly)
       .map((f) => (f.kind === 'person' ? `${f.name}LookupId` : f.name));
-    await resolveConflict(this.context(), outboxId, resolution, writable);
+    const ctx = this.context();
+    const view = await getConflictView(ctx, outboxId);
+    await resolveConflict(ctx, outboxId, resolution, writable);
+    if (view) {
+      const how = resolution.mode === 'server' ? 'kept the SharePoint version' : resolution.mode === 'mine' ? 'kept my change' : 'merged';
+      await this.deps.store.audit.add({
+        at: this.now(),
+        action: `Conflict resolved: ${how}`,
+        po: view.item ? ctx.describe.po(view.item.fields) : null,
+        details: view.entry.op === 'update' ? ctx.describe.changes(view.entry.base ?? {}, view.entry.payload) : view.entry.op,
+      });
+    }
   }
 }
