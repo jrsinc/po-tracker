@@ -57,6 +57,12 @@ type Listener = () => void;
  * Composition root: database, Graph client, sync and upload engines, notifications.
  * One instance per JS runtime (the UI and the background task each get one).
  */
+/**
+ * Testing mode: the activity log stays in this device's local database and is not uploaded to the
+ * "PO Tracker Activity" SharePoint list. Set to true to upload again (the list must then exist).
+ */
+export const ACTIVITY_UPLOAD = false;
+
 export class AppServices {
   readonly engine: SyncEngine;
   readonly uploads: UploadEngine;
@@ -203,8 +209,9 @@ export class AppServices {
     this.store.audit.actor = personLabel(await this.me());
   }
 
-  /** Uploads this device's activity events (a few hundred per sync at most). */
+  /** Uploads this device's activity events (a few hundred per sync at most). Off while testing: events stay in the local database. */
   async flushActivity(force = false): Promise<void> {
+    if (!ACTIVITY_UPLOAD) return this.store.audit.trim();
     if (!force && Date.now() < this.activityMissingUntil) return;
     const events = await this.store.audit.pending(200);
     if (!events.length) return;

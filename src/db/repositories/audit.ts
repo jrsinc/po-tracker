@@ -19,10 +19,10 @@ export interface QueuedAuditEvent extends AuditEvent {
   id: number;
 }
 
-/** Most events kept on a device while the activity list cannot be reached. */
-export const AUDIT_MAX_QUEUED = 5000;
+/** Most events kept on a device (the oldest are dropped first). */
+export const AUDIT_MAX_QUEUED = 20000;
 
-/** Activity events recorded on this device, waiting to be uploaded. */
+/** Activity events recorded on this device (the activity log's local database). */
 export class AuditRepo {
   /** Set by the app once the signed-in user is known. */
   actor: string | null = null;
@@ -42,6 +42,16 @@ export class AuditRepo {
 
   async pending(limit: number): Promise<QueuedAuditEvent[]> {
     return this.db.all<QueuedAuditEvent>('SELECT * FROM audit ORDER BY id LIMIT ?', [limit]);
+  }
+
+  /** Events since `fromMs`, newest first. */
+  async since(fromMs: number, limit = AUDIT_MAX_QUEUED): Promise<QueuedAuditEvent[]> {
+    return this.db.all<QueuedAuditEvent>('SELECT * FROM audit WHERE at >= ? ORDER BY at DESC, id DESC LIMIT ?', [fromMs, limit]);
+  }
+
+  /** Deletes every event on this device. */
+  async clear(): Promise<void> {
+    await this.db.run('DELETE FROM audit', []);
   }
 
   async remove(ids: number[]): Promise<void> {

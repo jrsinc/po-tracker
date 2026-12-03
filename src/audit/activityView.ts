@@ -1,5 +1,20 @@
 import { buildXlsx, type Cell } from '../reports/xlsx';
+import type { QueuedAuditEvent } from '../db/repositories/audit';
 import type { ActivityRow } from './activityList';
+
+/** An event from this device's local database, in the activity log's row shape. */
+export function localActivityRow(e: QueuedAuditEvent, device: string, fallbackWho: string | null): ActivityRow {
+  return {
+    id: String(e.id),
+    at: new Date(e.at).toISOString(),
+    person: e.who ?? fallbackWho ?? 'Unknown',
+    action: e.action,
+    po: e.po ?? '',
+    details: e.details ?? '',
+    device,
+    level: e.level === 'error' || e.level === 'warn' ? e.level : 'info',
+  };
+}
 
 export interface ActivityFilter {
   /** Exact person label, or '' for everyone. */

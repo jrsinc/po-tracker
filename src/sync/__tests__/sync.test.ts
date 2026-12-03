@@ -1,3 +1,4 @@
+import { localActivityRow } from '../../audit/activityView';
 import { SYNC_KEYS, type LocalStore } from '../../db/store';
 import { GraphError } from '../../graph/http';
 import { createTestStore } from '../../testing/nodeDriver';
@@ -528,5 +529,16 @@ describe('activity log', () => {
     await engine.sync();
     expect((await events()).map((e) => e.action)).toEqual(['Created PO', 'New PO saved to SharePoint', 'Deleted PO', 'Delete saved to SharePoint']);
     expect(id).toBeTruthy();
+  });
+
+  it('keeps events in the local database, newest first, and can clear them', async () => {
+    await store.audit.add({ at: 1000, action: 'Signed in' });
+    await store.audit.add({ at: 3000, action: 'Edited', po: '901', level: 'warn' });
+    await store.audit.add({ at: 2000, action: 'App opened' });
+    expect((await store.audit.since(1500)).map((e) => e.action)).toEqual(['Edited', 'App opened']);
+    const row = localActivityRow((await store.audit.since(2500))[0]!, 'Web · Edge', 'Pat <p@x.com>');
+    expect(row).toMatchObject({ action: 'Edited', po: '901', level: 'warn', person: 'Pat <p@x.com>', device: 'Web · Edge', at: new Date(3000).toISOString() });
+    await store.audit.clear();
+    expect(await store.audit.count()).toBe(0);
   });
 });

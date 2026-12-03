@@ -4,13 +4,14 @@ The app records who did what, on which device, and what SharePoint answered. Use
 
 Open it in the app: **Settings → Activity log**.
 
-## Setup (once)
+## Testing mode (current)
 
-The first time you open the Activity log, tap **Create the list**.
+The log is kept in each device's own local database. Nothing is written to SharePoint and no setup is needed.
 
-- This adds a separate SharePoint list called **PO Tracker Activity**. Your PO list is not changed.
-- You need permission to create lists on the site (site owner).
-- Until the list exists, each device keeps its events, up to the 5,000 newest, and uploads them once the list is there.
+- The page shows what was done on that browser or phone. To review someone else's activity, ask them to open the log and tap **Export Excel**.
+- Up to 20,000 events are kept; the oldest are dropped first. **Clear log** deletes them from that device.
+- Signing out does not delete the log.
+- To collect everyone's events in one place later, set `ACTIVITY_UPLOAD` to `true` in `src/services/appServices.ts`. The app then uploads to a separate SharePoint list, **PO Tracker Activity**, which must first be created (site owner).
 
 ## What is recorded
 
@@ -39,8 +40,8 @@ The first time you open the Activity log, tap **Create the list**.
 - **Filters:** one person, **Problems only** (refused changes, conflicts, failures), or a search for a folder #, column name or error text.
 - **Export Excel** saves what is shown, for sharing or keeping.
 
-## Notes
+## Notes (when uploading to SharePoint)
 
-- Events are uploaded with each sync, about every 5 minutes, and when the activity log is opened.
+- Events are uploaded with each sync, about every 5 minutes.
 - Anyone who can open the list in SharePoint can read it. To limit who sees it, change the list's permissions in SharePoint.
 - The list grows by about two items per edit. To keep it small, delete old items in SharePoint from time to time.

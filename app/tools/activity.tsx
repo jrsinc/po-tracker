@@ -1,8 +1,9 @@
 import { Stack } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, ScrollView, StyleSheet, TextInput, View } from 'react-native';
-import { ACTIVITY_LIST_NAME, type ActivityRow } from '../../src/audit/activityList';
-import { activityPeople, activityXlsx, filterActivity, formatWhen } from '../../src/audit/activityView';
+import { FlatList, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import type { ActivityRow } from '../../src/audit/activityList';
+import { activityPeople, activityXlsx, filterActivity, formatWhen, localActivityRow } from '../../src/audit/activityView';
+import { deviceLabel } from '../../src/audit/device';
 import { confirm, notify } from '../../src/components/confirm';
 import { spacing, useTheme } from '../../src/components/theme';
 import { Banner, Button, Card, Chip, LoadingState, Txt } from '../../src/components/ui';
@@ -17,13 +18,13 @@ const RANGES = [
   { days: 90, label: '90 days' },
 ];
 
-type State = { status: 'loading' } | { status: 'missing' } | { status: 'error'; message: string } | { status: 'ready'; rows: ActivityRow[] };
+type State = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; rows: ActivityRow[] };
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
- * Activity log: who did what in the app, and what SharePoint answered, from every device.
- * Read from the separate "PO Tracker Activity" list.
+ * Activity log: who did what in the app, and what SharePoint answered.
+ * Testing mode: read from this device's local database (nothing is written to SharePoint).
  */
 export default function ActivityLog() {
   const t = useTheme();
@@ -33,20 +34,18 @@ export default function ActivityLog() {
   const [person, setPerson] = useState('');
   const [search, setSearch] = useState('');
   const [problemsOnly, setProblemsOnly] = useState(false);
-  const [queued, setQueued] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const [total, setTotal] = useState(0);
 
   const load = useCallback(async () => {
     setState({ status: 'loading' });
     try {
-      // Send this device's own events first, so they show up too.
-      await services.flushActivity(true).catch(() => undefined);
-      setQueued(await services.store.audit.count());
-      const api = await services.getActivity();
-      if (!(await api.connect())) return setState({ status: 'missing' });
       const from = new Date(Date.now() - days * 86_400_000);
       if (days === 1) from.setHours(0, 0, 0, 0);
-      setState({ status: 'ready', rows: await api.since(from.toISOString()) });
+      const device = deviceLabel();
+      const me = services.store.audit.actor;
+      const events = await services.store.audit.since(from.getTime());
+      setTotal(await services.store.audit.count());
+      setState({ status: 'ready', rows: events.map((e) => localActivityRow(e, device, me)) });
     } catch (e) {
       setState({ status: 'error', message: errText(e) });
     }
@@ -58,22 +57,14 @@ export default function ActivityLog() {
     void load();
   }, [load]);
 
-  const createList = async () => {
-    const ok = await confirm(
-      'Create the activity list?',
-      `This adds a new list "${ACTIVITY_LIST_NAME}" to the SharePoint site. The app writes who did what into it. Your PO list is not changed.`,
-      'Create list',
-    );
+  const clearLog = async () => {
+    const ok = await confirm('Clear the activity log?', `This deletes all ${total} events saved on this device. It cannot be undone. Your PO list is not changed.`, 'Clear log');
     if (!ok) return;
-    setBusy(true);
     try {
-      await (await services.getActivity()).createList();
-      services.activityListCreated();
+      await services.store.audit.clear();
       await load();
     } catch (e) {
-      notify('Could not create the list', `${errText(e)}\n\nYou need permission to create lists on the site (site owner).`);
-    } finally {
-      setBusy(false);
+      notify('Could not clear the log', errText(e));
     }
   };
 
@@ -99,25 +90,12 @@ export default function ActivityLog() {
           Every edit, new PO, delete, document upload, report email and sign-in is recorded with who did it, on which device, and what SharePoint answered
           (saved, refused, or a conflict). Use it to see what happened when someone says a change did not save.
         </Txt>
-        {queued ? (
-          <Txt size={12} color={t.warning} style={{ marginTop: 6 }}>
-            {queued} event{queued === 1 ? '' : 's'} on this device not uploaded yet{state.status === 'missing' ? ' (the list does not exist yet)' : ''}.
-          </Txt>
-        ) : null}
+        <Txt size={12} color={t.warning} style={{ marginTop: 6 }}>
+          Testing mode: saved in this {Platform.OS === 'web' ? 'browser' : 'device'}&apos;s local database only ({total} event{total === 1 ? '' : 's'}). It shows
+          what was done here; nothing is written to SharePoint.
+        </Txt>
       </Card>
 
-      {state.status === 'missing' ? (
-        <Card>
-          <Txt size={15} weight="700">
-            Create the activity list (once)
-          </Txt>
-          <Txt size={13} muted style={{ marginTop: 4 }}>
-            The log is kept in a separate SharePoint list, “{ACTIVITY_LIST_NAME}”, so everyone&apos;s activity is in one place. Until it exists, each device
-            keeps its events and uploads them once it does.
-          </Txt>
-          <Button title="Create the list" onPress={createList} loading={busy} style={{ marginTop: spacing.md, alignSelf: 'flex-start' }} />
-        </Card>
-      ) : null}
       {state.status === 'error' ? <Banner tone="danger" text={`Could not load the activity log: ${state.message}`} action={<Button compact title="Retry" onPress={load} />} /> : null}
 
       <Card>
@@ -155,6 +133,7 @@ export default function ActivityLog() {
           <View style={s.row}>
             <Button compact kind="ghost" title="Refresh" onPress={load} />
             <Button compact kind="secondary" title="Export Excel" onPress={exportExcel} disabled={!shown.length} />
+            <Button compact kind="ghost" title="Clear log" onPress={clearLog} disabled={!total} />
           </View>
         </View>
       </Card>
