@@ -58,7 +58,8 @@
     "lint": "expo lint",
     "export:web": "expo export --platform web && node scripts/fix-web-assets.mjs dist",
     "postinstall": "node scripts/copy-sqljs-wasm.js",
-    "alerts:package": "node scripts/package-alerts.mjs"
+    "alerts:package": "node scripts/package-alerts.mjs",
+    "activity:setup": "node scripts/setup-activity-db.mjs"
   },
   "private": true,
   "jest": {

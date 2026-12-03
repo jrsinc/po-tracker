@@ -1,4 +1,5 @@
 import NetInfo from '@react-native-community/netinfo';
+import { Platform } from 'react-native';
 import { signOutTokens, tokenManager } from '../auth/authService';
 import { AuthRequiredError } from '../auth/types';
 import { getConfig } from '../config/env';
@@ -23,7 +24,7 @@ import {
   type RuleContext,
 } from '../notifications/rules';
 import { AlertsApi } from '../alerts/alertsList';
-import { ActivityApi } from '../audit/activityList';
+import { ActivityServer, ActivityServerUnavailableError, activityServerUrl } from '../audit/activityServer';
 import { deviceLabel, personLabel } from '../audit/device';
 import { todayYmd } from '../schema/dates';
 import { fieldKey } from '../schema/values';
@@ -49,7 +50,7 @@ export interface SyncStatus {
 }
 
 const META = { siteId: 'siteId', listId: 'listId', driveId: 'driveId', me: 'me' } as const;
-const SETTINGS = { prefs: 'notificationPrefs', lastDaily: 'lastDailyAlerts' } as const;
+const SETTINGS = { prefs: 'notificationPrefs', lastDaily: 'lastDailyAlerts', deviceKey: 'activityDeviceKey' } as const;
 
 type Listener = () => void;
 
@@ -57,19 +58,13 @@ type Listener = () => void;
  * Composition root: database, Graph client, sync and upload engines, notifications.
  * One instance per JS runtime (the UI and the background task each get one).
  */
-/**
- * Testing mode: the activity log stays in this device's local database and is not uploaded to the
- * "PO Tracker Activity" SharePoint list. Set to true to upload again (the list must then exist).
- */
-export const ACTIVITY_UPLOAD = false;
-
 export class AppServices {
   readonly engine: SyncEngine;
   readonly uploads: UploadEngine;
   private listApi: ListsApi | null = null;
   private alertsApi: AlertsApi | null = null;
-  private activityApi: ActivityApi | null = null;
-  /** The activity list was not found: do not look again for a while. */
+  private activityServer: ActivityServer | null | undefined = undefined;
+  /** The shared activity database was not reachable: do not try again for a while. */
   private activityMissingUntil = 0;
   private driveApi: DriveApi | null = null;
   private statusListeners = new Set<Listener>();
@@ -192,11 +187,12 @@ export class AppServices {
   }
 
   /** The activity log list ("PO Tracker Activity"), online only. */
-  async getActivity(): Promise<ActivityApi> {
-    if (this.activityApi) return this.activityApi;
-    await this.prepare();
-    this.activityApi = new ActivityApi(this.http, (await this.store.meta.get(META.siteId))!);
-    return this.activityApi;
+  /** The shared activity database (website /api/activity), or null where there is none (phone app without EXPO_PUBLIC_ACTIVITY_URL). */
+  getActivityServer(): ActivityServer | null {
+    if (this.activityServer !== undefined) return this.activityServer;
+    const url = activityServerUrl(Platform.OS === 'web', process.env.EXPO_PUBLIC_ACTIVITY_URL ?? '');
+    this.activityServer = url ? new ActivityServer({ url, getToken: (o) => tokenManager.getAccessToken(o) }) : null;
+    return this.activityServer;
   }
 
   /** Records something the user did in the activity log (uploaded with the next sync). */
@@ -209,26 +205,36 @@ export class AppServices {
     this.store.audit.actor = personLabel(await this.me());
   }
 
-  /** Uploads this device's activity events (a few hundred per sync at most). Off while testing: events stay in the local database. */
+  /**
+   * Uploads this device's activity events to the shared database (a few hundred per sync at most).
+   * Where it is not set up yet, events stay in this device's local database and it is tried again in 30 minutes.
+   */
   async flushActivity(force = false): Promise<void> {
-    if (!ACTIVITY_UPLOAD) return this.store.audit.trim();
-    if (!force && Date.now() < this.activityMissingUntil) return;
+    await this.store.audit.trim();
+    const server = this.getActivityServer();
+    if (!server || (!force && Date.now() < this.activityMissingUntil)) return;
     const events = await this.store.audit.pending(200);
     if (!events.length) return;
-    const api = await this.getActivity();
-    if (!(await api.connect())) {
-      // Not created yet: keep the events on this device and look again in 30 minutes.
-      this.activityMissingUntil = Date.now() + 30 * 60_000;
-      await this.store.audit.trim();
-      return;
+    try {
+      const saved = await server.add(events, deviceLabel(), await this.activityDeviceKey());
+      await this.store.audit.remove(saved);
+      this.activityMissingUntil = 0;
+    } catch (e) {
+      if (e instanceof ActivityServerUnavailableError) {
+        this.activityMissingUntil = Date.now() + 30 * 60_000;
+        return;
+      }
+      throw e;
     }
-    const saved = await api.add(events, deviceLabel(), personLabel(await this.me()));
-    await this.store.audit.remove(saved);
   }
 
-  /** After the list is created in the app. */
-  activityListCreated(): void {
-    this.activityMissingUntil = 0;
+  /** A random id for this device, so a retried upload is not saved twice. */
+  private async activityDeviceKey(): Promise<string> {
+    const k = await this.store.settings.get(SETTINGS.deviceKey);
+    if (k) return k;
+    const key = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+    await this.store.settings.set(SETTINGS.deviceKey, key);
+    return key;
   }
 
   async me(): Promise<GraphUser | null> {
@@ -459,7 +465,6 @@ export class AppServices {
     this.listApi = null;
     this.driveApi = null;
     this.alertsApi = null;
-    this.activityApi = null;
     this.store.audit.actor = null;
     this.engine.resetCache();
     await this.refreshStatus();

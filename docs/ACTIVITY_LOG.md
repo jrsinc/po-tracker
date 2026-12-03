@@ -4,14 +4,24 @@ The app records who did what, on which device, and what SharePoint answered. Use
 
 Open it in the app: **Settings → Activity log**.
 
-## Testing mode (current)
+## Where it is kept
 
-The log is kept in each device's own local database. Nothing is written to SharePoint and no setup is needed.
+Everyone's events go into one **shared activity database**: a Cloudflare D1 database next to the website, reached at `/api/activity`. Nothing is written to SharePoint.
 
-- The page shows what was done on that browser or phone. To review someone else's activity, ask them to open the log and tap **Export Excel**.
-- Up to 20,000 events are kept; the oldest are dropped first. **Clear log** deletes them from that device.
-- Signing out does not delete the log.
-- To collect everyone's events in one place later, set `ACTIVITY_UPLOAD` to `true` in `src/services/appServices.ts`. The app then uploads to a separate SharePoint list, **PO Tracker Activity**, which must first be created (site owner).
+- Each device first saves its events locally, then uploads them with each sync (about every 5 minutes) and when the Activity log is opened. Offline devices upload later.
+- The server checks every call with Microsoft: only people signed in to the company's Microsoft tenant can write or read. The person's name comes from their sign-in, not from the app, so it can't be faked.
+- Until the database is set up, each device shows only its own events (up to 20,000). **Clear this device** deletes the events not uploaded yet on that device.
+
+## Setup (once, on the PC you deploy the website from)
+
+1. Sign in to Cloudflare: `npx wrangler login`
+2. Create the database and settings: `npm run activity:setup`. It asks for the website's Cloudflare Pages project name and writes `wrangler.toml` (not committed).
+3. Build and deploy as usual: `npm run export:web`, then `npx wrangler pages deploy dist`.
+4. Open **Settings → Activity log**. The green line "Shared database: everyone's activity" means it works.
+
+To let only some people read the log, put their emails in `READERS` in `wrangler.toml` (comma-separated) and deploy again. Everyone can still write.
+
+The phone app (not the website) uploads only if `EXPO_PUBLIC_ACTIVITY_URL` is set to the website address in `.env` when it is built.
 
 ## What is recorded
 
@@ -40,8 +50,7 @@ The log is kept in each device's own local database. Nothing is written to Share
 - **Filters:** one person, **Problems only** (refused changes, conflicts, failures), or a search for a folder #, column name or error text.
 - **Export Excel** saves what is shown, for sharing or keeping.
 
-## Notes (when uploading to SharePoint)
+## Notes
 
-- Events are uploaded with each sync, about every 5 minutes.
-- Anyone who can open the list in SharePoint can read it. To limit who sees it, change the list's permissions in SharePoint.
-- The list grows by about two items per edit. To keep it small, delete old items in SharePoint from time to time.
+- The database grows by about two events per edit. The free Cloudflare D1 plan holds 5 GB, which is millions of events.
+- To delete old events: `npx wrangler d1 execute po-tracker-activity --remote --command "DELETE FROM events WHERE at < 1767225600000"` (the number is a date in milliseconds; this one is 1 Jan 2026).

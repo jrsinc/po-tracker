@@ -53,3 +53,6 @@ worker/.wrangler/
 worker/dist/
 worker/local.env
 worker/package/
+
+# Cloudflare Pages config with the activity database id (npm run activity:setup)
+/wrangler.toml

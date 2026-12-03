@@ -219,8 +219,10 @@ Requirements for the host:
 - Serve over **HTTPS**. Microsoft sign-in requires it outside `localhost`.
 - Register `https://<host>/auth` as an SPA redirect URI in the app registration.
 
-The host only serves static files. It stores no data and runs no code: all data stays in
-SharePoint. SharePoint itself cannot host this kind of app (it blocks custom script pages).
+The host serves the app's files. All PO data stays in SharePoint. The one exception is the
+activity log: on Cloudflare Pages it is kept in a small Cloudflare D1 database reached at
+`/api/activity` (`functions/api/activity.ts`). Set it up once with `npm run activity:setup`;
+see docs/ACTIVITY_LOG.md. SharePoint itself cannot host this kind of app (it blocks custom script pages).
 
 How the web version differs from mobile:
 
