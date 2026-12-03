@@ -1,19 +1,21 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { confirm } from '../../../src/components/confirm';
 import { FolderLink } from '../../../src/components/FolderLink';
-import { FieldValueText, GroupTable, StatusPill } from '../../../src/components/fieldGrid';
+import { FieldValueText, GroupTable, splitGroups, StatusPill } from '../../../src/components/fieldGrid';
 import { spacing, useTheme } from '../../../src/components/theme';
 import { Badge, Banner, Button, Card, EmptyState, ErrorState, LoadingState, Txt } from '../../../src/components/ui';
 import type { SemanticKey } from '../../../src/config/schemaGroups';
 import { useAsync, useDataVersion, useSchema, useServices } from '../../../src/hooks/services';
-import { diffToGraph, displayValue, formFromFields, isEmpty, readRaw, validateForm, type FormValues, type ValidationErrors } from '../../../src/schema/values';
+import { diffToGraph, displayValue, formFromFields, isEmpty, readRaw, validateForm, type FormValue, type FormValues, type ValidationErrors } from '../../../src/schema/values';
 import { afterLocalChange } from '../../../src/services/coordinator';
 
 export default function PODetail() {
   const t = useTheme();
+  // Big screens: the sections go in two columns side by side.
+  const twoColumns = useWindowDimensions().width >= 1200;
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const services = useServices();
@@ -142,7 +144,7 @@ export default function PODetail() {
             ),
         }}
       />
-      <ScrollView style={{ flex: 1, backgroundColor: t.bg }} contentContainerStyle={{ padding: spacing.lg, maxWidth: 860, width: '100%', alignSelf: 'center' }}>
+      <ScrollView style={{ flex: 1, backgroundColor: t.bg }} contentContainerStyle={{ padding: spacing.lg, maxWidth: twoColumns ? 1600 : 860, width: '100%', alignSelf: 'center' }}>
         {conflict ? (
           <Banner
             tone="danger"
@@ -239,20 +241,26 @@ export default function PODetail() {
           </>
         ) : null}
 
-        {schema && ctx ? (
-          <GroupTable
-            values={item.fields}
-            ctx={ctx}
-            edit={
-              editing
-                ? { values: form, errors, people: people.data ?? [], onChange: (name, v) => setForm((p) => ({ ...p, [name]: v })) }
-                : undefined
-            }
-            groups={tableGroups
-              .map((g) => ({ key: g.key, title: g.title, fields: showEmpty || editing ? g.all : g.filled }))
-              .filter((g) => g.fields.length)}
-          />
-        ) : null}
+        {schema && ctx
+          ? (() => {
+              const groups = tableGroups
+                .map((g) => ({ key: g.key, title: g.title, fields: showEmpty || editing ? g.all : g.filled }))
+                .filter((g) => g.fields.length);
+              const edit = editing
+                ? { values: form, errors, people: people.data ?? [], onChange: (name: string, v: FormValue) => setForm((p) => ({ ...p, [name]: v })) }
+                : undefined;
+              if (!twoColumns) return <GroupTable values={item.fields} ctx={ctx} edit={edit} groups={groups} />;
+              // Wide screen: sections in two side-by-side columns, so the page is shorter.
+              const [left, right] = splitGroups(groups);
+              return (
+                <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md }}>
+                  {[left, right].map((part, i) =>
+                    part.length ? <GroupTable key={i} values={item.fields} ctx={ctx} edit={edit} groups={part} style={{ flex: 1 }} /> : <View key={i} style={{ flex: 1 }} />,
+                  )}
+                </View>
+              );
+            })()
+          : null}
 
         {editing ? editBar : null}
 

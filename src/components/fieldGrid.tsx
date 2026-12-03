@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { ReactNode } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
 import type { Person } from '../db/repositories/misc';
 import type { FieldValues } from '../graph/types';
 import type { FieldDef } from '../schema/columnMapper';
@@ -82,7 +82,9 @@ export function GroupTable({
   values,
   ctx,
   edit,
+  style,
 }: {
+  style?: StyleProp<ViewStyle>;
   groups: { key: string; title: string; fields: FieldDef[] }[];
   values: FieldValues;
   ctx: ValueContext;
@@ -95,7 +97,7 @@ export function GroupTable({
   const groupW = narrow ? 84 : 150;
   const labelW = narrow ? '42%' : '38%';
   return (
-    <View style={[s.table, { borderColor: t.border, backgroundColor: t.card }]} accessibilityRole="list">
+    <View style={[s.table, { borderColor: t.border, backgroundColor: t.card }, style]} accessibilityRole="list">
       <View style={[s.tRow, { backgroundColor: t.chip, borderColor: t.border }]} accessibilityRole="header">
         <Txt size={12} weight="800" muted style={[s.th, { width: groupW, borderColor: t.border }]}>
           SECTION
@@ -156,6 +158,20 @@ export function GroupTable({
       })}
     </View>
   );
+}
+
+/** Splits sections, in order, into two columns with about the same number of rows. */
+export function splitGroups<G extends { fields: unknown[] }>(groups: G[]): [G[], G[]] {
+  const total = groups.reduce((n, g) => n + g.fields.length + 1, 0);
+  let best = groups.length;
+  let bestDiff = Infinity;
+  let left = 0;
+  for (let i = 0; i <= groups.length; i++) {
+    const diff = Math.abs(total - 2 * left);
+    if (diff < bestDiff) [best, bestDiff] = [i, diff];
+    left += (groups[i]?.fields.length ?? 0) + 1;
+  }
+  return [groups.slice(0, best), groups.slice(best)];
 }
 
 /** A value styled by its type: status pill, coloured date, Yes/No, or plain text. */
