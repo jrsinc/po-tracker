@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -122,6 +124,19 @@ export function Chip({ label, active, onPress }: { label: string; active?: boole
   );
 }
 
+/**
+ * A row of chips. On the website it wraps onto more lines, because a mouse wheel
+ * cannot scroll sideways; on phones it scrolls sideways to save space.
+ */
+export function ChipRow({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  if (Platform.OS === 'web') return <View style={[styles.chipWrap, style]}>{children}</View>;
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={style}>
+      {children}
+    </ScrollView>
+  );
+}
+
 export function SectionHeader({ title, right }: { title: string; right?: ReactNode }) {
   return (
     <View style={styles.sectionHeader} accessibilityRole="header">
@@ -214,6 +229,7 @@ export const styles = StyleSheet.create({
   badge: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, alignSelf: 'flex-start' },
   badgeText: { fontSize: 11, fontWeight: '700' },
   chip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, minHeight: 32, justifyContent: 'center', marginRight: spacing.sm },
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', rowGap: spacing.sm },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.lg, marginBottom: spacing.sm },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl },
   banner: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 10, padding: spacing.md, marginBottom: spacing.md, gap: spacing.sm },

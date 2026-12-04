@@ -11,7 +11,7 @@ import { ColumnPickerModal } from '../../src/components/ColumnPickerModal';
 import { ConditionsModal } from '../../src/components/ConditionsModal';
 import { PickerModal, type PickerOption } from '../../src/components/PickerModal';
 import { spacing, useTheme } from '../../src/components/theme';
-import { Badge, Banner, Button, Chip, EmptyState, ErrorState, LoadingState, Txt } from '../../src/components/ui';
+import { Badge, Banner, Button, Chip, ChipRow, EmptyState, ErrorState, LoadingState, Txt } from '../../src/components/ui';
 import { FILTER_KEYS, type SemanticKey } from '../../src/config/schemaGroups';
 import type { ItemQuery, LocalItem } from '../../src/db/repositories/items';
 import { useAsync, useDataVersion, useSchema, useServices, useSyncStatus } from '../../src/hooks/services';
@@ -362,7 +362,7 @@ export default function POList() {
           }}
         />
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: spacing.md }}>
+      <ChipRow style={{ marginTop: spacing.md }}>
         <Chip label="Columns" onPress={() => setPicker('columns')} />
         <Chip
           label={conditionCount ? `Conditions (${conditionCount})` : 'Conditions +'}
@@ -381,7 +381,7 @@ export default function POList() {
           onPress={() => setPicker('sort')}
         />
         {activeFilters || conditionCount || colFilterCount || colSort ? <Chip label="Clear all" onPress={clearAll} /> : null}
-      </ScrollView>
+      </ChipRow>
 
       {colFilterCount && schema ? (
         <View

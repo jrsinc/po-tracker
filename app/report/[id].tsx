@@ -6,7 +6,7 @@ import { confirm, notify } from '../../src/components/confirm';
 import { EditableRow, editCellWidth, ROW_ACTIONS_W, ROW_SERIAL_W, type TableColumn } from '../../src/components/EditableRow';
 import { StatusPill } from '../../src/components/fieldGrid';
 import { spacing, useTheme } from '../../src/components/theme';
-import { Button, Card, Chip, EmptyState, LoadingState, Txt } from '../../src/components/ui';
+import { Button, Card, Chip, ChipRow, EmptyState, LoadingState, Txt } from '../../src/components/ui';
 import type { SemanticKey } from '../../src/config/schemaGroups';
 import type { LocalItem } from '../../src/db/repositories/items';
 import { useAsync, useDataVersion, useServices } from '../../src/hooks/services';
@@ -183,12 +183,12 @@ export default function ReportScreen() {
           </Txt>
         ) : null}
         {groups.length > 1 ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: spacing.md }}>
+          <ChipRow style={{ marginTop: spacing.md }}>
             <Chip label={`All (${rows.length})`} active={!only} onPress={() => setOnly(null)} />
             {groups.map((g) => (
               <Chip key={g.key} label={`${g.title} (${g.rows.length})`} active={only === g.key} onPress={() => setOnly(only === g.key ? null : g.key)} />
             ))}
-          </ScrollView>
+          </ChipRow>
         ) : null}
       </Card>
     </View>

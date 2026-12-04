@@ -1,13 +1,13 @@
 import { Stack } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { FlatList, Platform, StyleSheet, TextInput, View } from 'react-native';
 import type { ActivityRow } from '../../src/audit/activityList';
 import { activityPeople, activityXlsx, filterActivity, formatWhen, localActivityRow } from '../../src/audit/activityView';
 import { ActivityServerUnavailableError } from '../../src/audit/activityServer';
 import { deviceLabel } from '../../src/audit/device';
 import { confirm, notify } from '../../src/components/confirm';
 import { spacing, useTheme } from '../../src/components/theme';
-import { Banner, Button, Card, Chip, LoadingState, Txt } from '../../src/components/ui';
+import { Banner, Button, Card, Chip, ChipRow, LoadingState, Txt } from '../../src/components/ui';
 import { getConfig } from '../../src/config/env';
 import { useServices } from '../../src/hooks/services';
 import { saveFile, XLSX_MIME } from '../../src/reports/saveFile';
@@ -148,7 +148,7 @@ export default function ActivityLog() {
           accessibilityLabel="Search the activity log"
         />
         {people.length ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: spacing.sm }}>
+          <ChipRow style={{ marginTop: spacing.sm }}>
             <Chip label={`Everyone (${rows.length})`} active={!person} onPress={() => setPerson('')} />
             {people.map((p) => (
               <Chip
@@ -158,7 +158,7 @@ export default function ActivityLog() {
                 onPress={() => setPerson(person === p.person ? '' : p.person)}
               />
             ))}
-          </ScrollView>
+          </ChipRow>
         ) : null}
         <View style={[s.row, { marginTop: spacing.sm, justifyContent: 'space-between' }]}>
           <Txt size={13} muted>
