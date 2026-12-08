@@ -23,12 +23,12 @@ export default function EmailReport() {
   const { id, group } = useLocalSearchParams<{ id: string; group?: string }>();
   const services = useServices();
   const version = useDataVersion();
-  const { schemaState, builtIns, custom, loading } = useReports();
+  const { schemaState, find, loading } = useReports();
   const items = useAsync(() => services.store.items.query({}), [services, version]);
   const people = useAsync(() => services.store.people.all(), [services]);
   const me = useAsync(() => services.me(), [services]);
 
-  const report = builtIns.find((r) => r.id === id) ?? custom.find((r) => r.id === id);
+  const report = find(id);
   const schema = schemaState.data?.schema;
   const ctx = schemaState.data?.ctx;
   const all = useMemo(() => (report && schema && ctx && items.data ? runReport(items.data, report, schema, ctx) : null), [report, schema, ctx, items.data]);

@@ -5,18 +5,22 @@ import { ColumnPickerModal } from '../../src/components/ColumnPickerModal';
 import { ConditionsModal } from '../../src/components/ConditionsModal';
 import { PickerModal } from '../../src/components/PickerModal';
 import { spacing, useTheme } from '../../src/components/theme';
-import { Banner, Button, Card, Chip, EmptyState, LoadingState, SectionHeader, Txt } from '../../src/components/ui';
+import { Banner, Button, Card, Chip, ChipRow, EmptyState, LoadingState, SectionHeader, Txt } from '../../src/components/ui';
 import { newReportId, type Report } from '../../src/reports/reports';
+import { confirm } from '../../src/components/confirm';
+import { parseEmails, type ShareWith } from '../../src/reports/sharedReports';
 import { useReports } from '../../src/reports/useReports';
 import { describeConditions, EMPTY_CONDITIONS, isComplete, type ConditionSet } from '../../src/schema/conditions';
 
 /** Create or change a custom report: name, conditions, columns to fill in. */
 export default function EditReport() {
   const { id } = useLocalSearchParams<{ id?: string }>();
-  const { schemaState, custom, loading } = useReports();
+  const { schemaState, find, loading } = useReports();
   if (loading && !schemaState.data) return <LoadingState />;
-  const existing = id ? custom.find((r) => r.id === id) : undefined;
-  if (id && !existing && !loading) return <EmptyState title="Report not found" />;
+  const found = find(id);
+  // Reports shared by someone else cannot be changed here (Copy and change makes your own).
+  const existing = found?.sharedBy ? undefined : found;
+  if (id && !existing && !loading) return <EmptyState title="Report not found" message={found ? 'Only the person who shared it can change it.' : undefined} />;
   // Keyed so the form starts from the loaded report.
   return <Editor key={existing?.id ?? 'new'} existing={existing} />;
 }
@@ -24,7 +28,8 @@ export default function EditReport() {
 function Editor({ existing }: { existing?: Report }) {
   const t = useTheme();
   const router = useRouter();
-  const { schemaState, custom, saveCustom } = useReports();
+  const { schemaState, custom, saveCustom, saveBuiltIn, setSharing } = useReports();
+  const isBuiltIn = !!existing?.builtIn;
   const schema = schemaState.data?.schema;
   const ctx = schemaState.data?.ctx;
   const [name, setName] = useState(existing?.name ?? '');
@@ -35,6 +40,9 @@ function Editor({ existing }: { existing?: Report }) {
   const [missingOnly, setMissingOnly] = useState(!!existing?.missingOnly);
   const [modal, setModal] = useState<'conditions' | 'columns' | 'group' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [share, setShare] = useState<'me' | 'everyone' | 'people'>(!existing?.shareWith ? 'me' : existing.shareWith === 'everyone' ? 'everyone' : 'people');
+  const [emails, setEmails] = useState(Array.isArray(existing?.shareWith) ? existing.shareWith.join(', ') : '');
+  const [saving, setSaving] = useState(false);
 
   if (!schema || !ctx) return <EmptyState title="No data yet" message="Sync once while online to load the SharePoint columns." />;
 
@@ -45,6 +53,14 @@ function Editor({ existing }: { existing?: Report }) {
   const save = async () => {
     if (!name.trim()) return setError('Give the report a name.');
     if (!complete.length) return setError('Add at least one condition.');
+    let shareWith: ShareWith | undefined;
+    if (!isBuiltIn && share === 'everyone') shareWith = 'everyone';
+    if (!isBuiltIn && share === 'people') {
+      const parsed = parseEmails(emails);
+      if (parsed.invalid.length) return setError(`Not an email address: ${parsed.invalid.join(', ')}`);
+      if (!parsed.emails.length) return setError('Type at least one email address to share with, or choose Only me.');
+      shareWith = parsed.emails;
+    }
     const report: Report = {
       id: existing?.id ?? newReportId(),
       name: name.trim(),
@@ -53,18 +69,44 @@ function Editor({ existing }: { existing?: Report }) {
       columns: columns.length ? columns : suggested,
       groupBy: groupBy || undefined,
       missingOnly: missingOnly || undefined,
+      shareWith,
     };
-    await saveCustom(existing ? custom.map((r) => (r.id === report.id ? report : r)) : [...custom, report]);
+    setSaving(true);
+    try {
+      if (isBuiltIn) {
+        await saveBuiltIn(report.id, { ...report, builtIn: true });
+      } else {
+        // Share first, so a failure leaves the saved report as it was.
+        if (shareWith) await setSharing(report, shareWith);
+        else if (existing?.shareWith) await setSharing(report, null);
+        await saveCustom(existing ? custom.map((r) => (r.id === report.id ? report : r)) : [...custom, report]);
+      }
+    } catch (e) {
+      setSaving(false);
+      return setError(`Could not save the sharing: ${e instanceof Error ? e.message : String(e)}`);
+    }
     router.replace({ pathname: '/report/[id]', params: { id: report.id } });
+  };
+
+  const reset = async () => {
+    if (!existing || !(await confirm('Reset to default?', `“${existing.name}” goes back to how it came with the app. Your changes to it are removed.`, 'Reset', true))) return;
+    await saveBuiltIn(existing.id, null);
+    router.replace({ pathname: '/report/[id]', params: { id: existing.id } });
   };
 
   const input = [s.input, { color: t.text, borderColor: t.border, backgroundColor: t.inputBg }];
 
   return (
     <>
-      <Stack.Screen options={{ title: existing ? 'Edit report' : 'New report' }} />
+      <Stack.Screen options={{ title: isBuiltIn ? 'Edit default report' : existing ? 'Edit report' : 'New report' }} />
       <ScrollView style={{ flex: 1, backgroundColor: t.bg }} contentContainerStyle={{ padding: spacing.lg, maxWidth: 760, width: '100%', alignSelf: 'center' }} keyboardShouldPersistTaps="handled">
         {error ? <Banner tone="danger" text={error} /> : null}
+        {isBuiltIn ? (
+          <Banner
+            text="This is a default report. Your changes are saved on this device only; Reset to default brings the original back."
+            action={existing?.edited ? <Button compact kind="ghost" title="Reset to default" onPress={reset} /> : undefined}
+          />
+        ) : null}
         <Card>
           <Txt size={13} weight="600" muted style={{ marginBottom: 6 }}>
             Report name *
@@ -117,9 +159,39 @@ function Editor({ existing }: { existing?: Report }) {
           </Txt>
         </Card>
 
+        {isBuiltIn ? null : (
+          <>
+            <SectionHeader title="4. Who can see it" />
+            <Card>
+              <ChipRow>
+                <Chip label="Only me" active={share === 'me'} onPress={() => setShare('me')} />
+                <Chip label="Everyone in the company" active={share === 'everyone'} onPress={() => setShare('everyone')} />
+                <Chip label="Chosen people" active={share === 'people'} onPress={() => setShare('people')} />
+              </ChipRow>
+              {share === 'people' ? (
+                <TextInput
+                  value={emails}
+                  onChangeText={setEmails}
+                  placeholder="Email addresses, separated by commas"
+                  placeholderTextColor={t.muted}
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                  style={[input, { marginTop: spacing.sm }]}
+                  accessibilityLabel="Email addresses to share with"
+                />
+              ) : null}
+              <Txt size={12} muted style={{ marginTop: 6 }}>
+                {share === 'me'
+                  ? 'Only you see this report, on this device.'
+                  : 'They see it under Reports → Shared with me, with the same conditions and columns. Each person sees the PO lines they can open in SharePoint and can edit them as usual. Only you can change or delete the report.'}
+              </Txt>
+            </Card>
+          </>
+        )}
+
         <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.lg, marginBottom: spacing.xl * 2 }}>
           <Button kind="ghost" title="Cancel" onPress={() => router.back()} style={{ flex: 1 }} />
-          <Button title="Save report" onPress={save} style={{ flex: 2 }} />
+          <Button title={saving ? 'Saving…' : 'Save report'} onPress={save} disabled={saving} style={{ flex: 2 }} />
         </View>
       </ScrollView>
 

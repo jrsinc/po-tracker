@@ -24,6 +24,7 @@ import {
   type RuleContext,
 } from '../notifications/rules';
 import { AlertsApi } from '../alerts/alertsList';
+import { SharedReportsClient, sharedReportsUrl } from '../reports/sharedReports';
 import { ActivityServer, ActivityServerUnavailableError, activityServerUrl } from '../audit/activityServer';
 import { deviceLabel, personLabel } from '../audit/device';
 import { todayYmd } from '../schema/dates';
@@ -64,6 +65,7 @@ export class AppServices {
   private listApi: ListsApi | null = null;
   private alertsApi: AlertsApi | null = null;
   private activityServer: ActivityServer | null | undefined = undefined;
+  private sharedReports: SharedReportsClient | null | undefined = undefined;
   /** The shared activity database was not reachable: do not try again for a while. */
   private activityMissingUntil = 0;
   private driveApi: DriveApi | null = null;
@@ -186,13 +188,20 @@ export class AppServices {
     return this.alertsApi;
   }
 
-  /** The activity log list ("PO Tracker Activity"), online only. */
   /** The shared activity database (website /api/activity), or null where there is none (phone app without EXPO_PUBLIC_ACTIVITY_URL). */
   getActivityServer(): ActivityServer | null {
     if (this.activityServer !== undefined) return this.activityServer;
     const url = activityServerUrl(Platform.OS === 'web', process.env.EXPO_PUBLIC_ACTIVITY_URL ?? '');
     this.activityServer = url ? new ActivityServer({ url, getToken: (o) => tokenManager.getAccessToken(o) }) : null;
     return this.activityServer;
+  }
+
+  /** Reports shared between people (website /api/reports), or null where there is no shared database. */
+  getSharedReports(): SharedReportsClient | null {
+    if (this.sharedReports !== undefined) return this.sharedReports;
+    const url = activityServerUrl(Platform.OS === 'web', process.env.EXPO_PUBLIC_ACTIVITY_URL ?? '');
+    this.sharedReports = url ? new SharedReportsClient({ url: sharedReportsUrl(url), getToken: (o) => tokenManager.getAccessToken(o) }) : null;
+    return this.sharedReports;
   }
 
   /** Records something the user did in the activity log (uploaded with the next sync). */

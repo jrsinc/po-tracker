@@ -3,7 +3,7 @@ import { useRouter } from 'expo-router';
 import { useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { spacing, useTheme } from '../../src/components/theme';
-import { Button, EmptyState, LoadingState, SectionHeader, Txt } from '../../src/components/ui';
+import { Banner, Button, EmptyState, LoadingState, SectionHeader, Txt } from '../../src/components/ui';
 import { useAsync, useDataVersion, useServices } from '../../src/hooks/services';
 import { describeReport, runReport, type Report } from '../../src/reports/reports';
 import { useReports } from '../../src/reports/useReports';
@@ -14,7 +14,7 @@ export default function ReportsScreen() {
   const router = useRouter();
   const services = useServices();
   const version = useDataVersion();
-  const { schemaState, builtIns, custom, loading } = useReports();
+  const { schemaState, builtIns, custom, shared, sharedStatus, sharedError, reloadShared, loading } = useReports();
   const items = useAsync(() => services.store.items.query({}), [services, version]);
 
   const schema = schemaState.data?.schema;
@@ -22,14 +22,17 @@ export default function ReportsScreen() {
   const counts = useMemo(() => {
     const out: Record<string, number> = {};
     if (!schema || !ctx || !items.data) return out;
-    for (const r of [...builtIns, ...custom]) out[r.id] = runReport(items.data, r, schema, ctx).length;
+    for (const r of [...builtIns, ...custom, ...shared]) out[r.id] = runReport(items.data, r, schema, ctx).length;
     return out;
-  }, [schema, ctx, items.data, builtIns, custom]);
+  }, [schema, ctx, items.data, builtIns, custom, shared]);
 
   if ((loading || items.loading) && !items.data) return <LoadingState />;
   if (!schema || !ctx) return <EmptyState title="No data yet" message="Sync once while online to load the SharePoint columns." />;
 
   const open = (r: Report) => router.push({ pathname: '/report/[id]', params: { id: r.id } });
+
+  const tag = (r: Report) =>
+    r.sharedBy ? `Shared by ${r.sharedBy}` : r.shareWith ? `Shared with ${r.shareWith === 'everyone' ? 'everyone' : `${r.shareWith.length} ${r.shareWith.length === 1 ? 'person' : 'people'}`}` : r.edited ? 'Changed on this device' : '';
 
   const row = (r: Report) => {
     const n = counts[r.id];
@@ -50,6 +53,11 @@ export default function ReportsScreen() {
           <Txt size={12} muted style={{ marginTop: 2 }} numberOfLines={2}>
             {r.description || summary || 'No conditions yet'}
           </Txt>
+          {tag(r) ? (
+            <Txt size={11} weight="600" color={t.primary} style={{ marginTop: 3 }}>
+              {tag(r)}
+            </Txt>
+          ) : null}
         </View>
         <View style={[s.count, { backgroundColor: clean ? (t.dark ? '#0F3320' : '#D7F5DF') : t.dark ? '#4A1715' : '#FDE2DF' }]}>
           {clean ? <Ionicons name="checkmark" size={14} color={t.success} /> : null}
@@ -83,6 +91,19 @@ export default function ReportsScreen() {
           No custom reports yet. Tap “New report” to pick your own conditions, for example “Status is Ready to Ship and Dispatch Date is empty”.
         </Txt>
       )}
+      <SectionHeader title="Shared with me" right={sharedStatus === 'error' ? <Button compact kind="ghost" title="Retry" onPress={reloadShared} /> : undefined} />
+      {shared.map(row)}
+      {sharedStatus === 'error' ? (
+        <Banner tone="warning" text={`Could not load shared reports${shared.length ? '; showing the last copy' : ''}: ${sharedError ?? ''}`} />
+      ) : !shared.length ? (
+        <Txt muted size={13} style={{ marginBottom: spacing.md }}>
+          {sharedStatus === 'unavailable'
+            ? 'Sharing reports needs the shared database (the same one as the Activity log). It is not set up here yet.'
+            : sharedStatus === 'loading'
+              ? 'Loading…'
+              : 'Nobody has shared a report with you yet. To share one of yours, open it, tap Edit report and choose who can see it.'}
+        </Txt>
+      ) : null}
       <View style={{ height: spacing.xl * 2 }} />
     </ScrollView>
   );

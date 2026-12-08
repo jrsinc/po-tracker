@@ -21,6 +21,12 @@ export interface Report {
   /** Only lines where at least one of the report's columns (that can be filled in) is empty. */
   missingOnly?: boolean;
   builtIn?: boolean;
+  /** Built-in report changed on this device (Reset to default brings the original back). */
+  edited?: boolean;
+  /** My report: who I shared it with (unset = only me). */
+  shareWith?: 'everyone' | string[];
+  /** Someone else's report shared with me: their name. */
+  sharedBy?: string;
 }
 
 export interface ReportGroup {
@@ -32,6 +38,10 @@ export interface ReportGroup {
 }
 
 export const REPORTS_KEY = 'reports.custom';
+/** Changes to built-in reports on this device: { [id]: Report }. */
+export const BUILTIN_OVERRIDES_KEY = 'reports.builtinOverrides';
+/** Last reports shared with me, for offline use. */
+export const SHARED_CACHE_KEY = 'reports.sharedCache';
 
 /** Columns always shown at the top of each report row (not editable there). */
 export const IDENTITY_KEYS: SemanticKey[] = ['folder', 'line', 'customer', 'product', 'status'];

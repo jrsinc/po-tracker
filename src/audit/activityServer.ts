@@ -16,6 +16,32 @@ export interface ActivityServerDeps {
   fetch?: typeof fetch;
 }
 
+/** Calls a website /api endpoint with the sign-in token; retries once with a fresh token after a 401. */
+export async function callServerApi<T>(deps: ActivityServerDeps & { fetch: typeof fetch }, path: string, init: { method: string; body?: unknown }): Promise<T> {
+  let refreshed = false;
+  for (;;) {
+    const res = await deps.fetch(`${deps.url}${path}`, {
+      method: init.method,
+      headers: {
+        Authorization: `Bearer ${await deps.getToken({ forceRefresh: refreshed })}`,
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: init.body ? JSON.stringify(init.body) : undefined,
+    });
+    // Without the function deployed, the website answers with its HTML page (or 404/405).
+    const isJson = (res.headers.get('content-type') ?? '').includes('application/json');
+    if (!isJson) throw new ActivityServerUnavailableError();
+    const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string } & T;
+    if (res.status === 401 && !refreshed) {
+      refreshed = true;
+      continue;
+    }
+    if (res.status === 503 && body.error === 'not-configured') throw new ActivityServerUnavailableError(body.message);
+    if (!res.ok) throw new Error(body.error || body.message || `Shared database error ${res.status}`);
+    return body;
+  }
+}
+
 /** Client for the website's /api/activity endpoint (Cloudflare D1). See src/server/activityHandler.ts. */
 export class ActivityServer {
   private readonly fetchImpl: typeof fetch;
@@ -24,29 +50,8 @@ export class ActivityServer {
     this.fetchImpl = deps.fetch ?? ((...args) => fetch(...args));
   }
 
-  private async call<T>(path: string, init: { method: string; body?: unknown }): Promise<T> {
-    let refreshed = false;
-    for (;;) {
-      const res = await this.fetchImpl(`${this.deps.url}${path}`, {
-        method: init.method,
-        headers: {
-          Authorization: `Bearer ${await this.deps.getToken({ forceRefresh: refreshed })}`,
-          ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-        },
-        body: init.body ? JSON.stringify(init.body) : undefined,
-      });
-      // Without the function deployed, the website answers with its HTML page (or 404/405).
-      const isJson = (res.headers.get('content-type') ?? '').includes('application/json');
-      if (!isJson) throw new ActivityServerUnavailableError();
-      const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string } & T;
-      if (res.status === 401 && !refreshed) {
-        refreshed = true;
-        continue;
-      }
-      if (res.status === 503 && body.error === 'not-configured') throw new ActivityServerUnavailableError(body.message);
-      if (!res.ok) throw new Error(body.error || body.message || `Activity database error ${res.status}`);
-      return body;
-    }
+  private call<T>(path: string, init: { method: string; body?: unknown }): Promise<T> {
+    return callServerApi<T>({ ...this.deps, fetch: this.fetchImpl }, path, init);
   }
 
   /** Uploads events; returns the ids that were saved. */

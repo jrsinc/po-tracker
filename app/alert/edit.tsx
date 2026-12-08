@@ -44,7 +44,7 @@ export default function EditAlert() {
   if (state.status === 'missing') return <EmptyState title="Alerts are not set up" message="Open the Alerts tab to create the alerts list first." />;
   const existing = id ? state.records.find((r) => r.rule.id === id) : undefined;
   if (id && !existing) return <EmptyState title="Alert not found" message="It may have been deleted on another device." />;
-  const report = fromReport ? (reports.builtIns.find((r) => r.id === fromReport) ?? reports.custom.find((r) => r.id === fromReport)) : undefined;
+  const report = reports.find(fromReport);
   if (fromReport && !report && reports.loading) return <LoadingState />;
   const start = existing?.rule ?? (template ? alertTemplates(schema)[Number(template)] : undefined) ?? (report ? ruleFromReport(report, schema) : undefined) ?? newAlertRule();
   return <Editor key={existing?.rule.id ?? `new-${template ?? ''}-${fromReport ?? ''}`} start={start} record={existing} schema={schema} ctx={ctx} />;

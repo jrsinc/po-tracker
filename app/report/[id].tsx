@@ -14,6 +14,7 @@ import { exportCsv } from '../../src/reports/exportCsv';
 import { exportFileName, reportHtml, reportXlsx } from '../../src/reports/reportExport';
 import { describeReport, groupReport, newReportId, reportCsv, runReport, type Report, type ReportGroup } from '../../src/reports/reports';
 import { printReport, saveFile, XLSX_MIME } from '../../src/reports/saveFile';
+import { describeShareWith } from '../../src/reports/sharedReports';
 import { useReports } from '../../src/reports/useReports';
 import type { FieldDef } from '../../src/schema/columnMapper';
 import { afterLocalChange } from '../../src/services/coordinator';
@@ -57,11 +58,11 @@ export default function ReportScreen() {
   const services = useServices();
   const version = useDataVersion();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { schemaState, builtIns, custom, loading, saveCustom } = useReports();
+  const { schemaState, custom, find, loading, saveCustom, setSharing } = useReports();
   const items = useAsync(() => services.store.items.query({}), [services, version]);
   const people = useAsync(() => services.store.people.all(), [services]);
 
-  const report = builtIns.find((r) => r.id === id) ?? custom.find((r) => r.id === id);
+  const report = find(id);
   const schema = schemaState.data?.schema;
   const ctx = schemaState.data?.ctx;
   const rows = useMemo(() => (report && schema && ctx && items.data ? runReport(items.data, report, schema, ctx) : []), [report, schema, ctx, items.data]);
@@ -112,12 +113,22 @@ export default function ReportScreen() {
     run('Excel export', () => saveFile(exportFileName(exportReport, 'xlsx'), reportXlsx(exportRows, exportReport, schema, ctx, summary), XLSX_MIME));
   const onPrint = () => run('Print', () => printReport(reportHtml(exportRows, exportReport, schema, ctx, summary), exportFileName(exportReport, 'pdf')));
   const onCopy = async () => {
-    const copy: Report = { ...report, id: newReportId(), name: `${report.name} (copy)`, builtIn: false };
+    const { shareWith: _s, sharedBy: _b, edited: _e, ...definition } = report;
+    const copy: Report = { ...definition, id: newReportId(), name: `${report.name} (copy)`, builtIn: false };
     await saveCustom([...custom, copy]);
     router.replace({ pathname: '/report/edit', params: { id: copy.id } });
   };
   const onDelete = async () => {
-    if (!(await confirm('Delete this report?', `“${report.name}” will be removed from this device. No PO data is changed.`, 'Delete', true))) return;
+    const sharedNote = report.shareWith ? ' People you shared it with will no longer see it.' : '';
+    if (!(await confirm('Delete this report?', `“${report.name}” will be removed from this device.${sharedNote} No PO data is changed.`, 'Delete', true))) return;
+    if (report.shareWith) {
+      try {
+        await setSharing(report, null);
+      } catch (e) {
+        return notify('Could not stop sharing', `${e instanceof Error ? e.message : String(e)}
+The report was not deleted. Try again when online.`);
+      }
+    }
     await saveCustom(custom.filter((r) => r.id !== report.id));
     router.back();
   };
@@ -165,8 +176,13 @@ export default function ReportScreen() {
               disabled={!rows.length}
             />
             <Button compact kind="ghost" title="Schedule email" onPress={() => router.push({ pathname: '/alert/edit', params: { fromReport: report.id } })} />
-            {report.builtIn ? (
+            {report.sharedBy ? (
               <Button compact kind="ghost" title="Copy and change" onPress={onCopy} />
+            ) : report.builtIn ? (
+              <>
+                <Button compact kind="ghost" title="Edit report" onPress={() => router.push({ pathname: '/report/edit', params: { id: report.id } })} />
+                <Button compact kind="ghost" title="Copy and change" onPress={onCopy} />
+              </>
             ) : (
               <>
                 <Button compact kind="ghost" title="Edit report" onPress={() => router.push({ pathname: '/report/edit', params: { id: report.id } })} />
@@ -175,6 +191,15 @@ export default function ReportScreen() {
             )}
           </View>
         </View>
+        {report.sharedBy || report.shareWith || report.edited ? (
+          <Txt size={12} muted style={{ marginTop: spacing.sm }}>
+            {report.sharedBy
+              ? `Shared with you by ${report.sharedBy}. Only they can change the report; use Copy and change to make your own version.`
+              : report.shareWith
+                ? `Shared with: ${describeShareWith(report.shareWith)}.`
+                : 'Default report, changed on this device. Edit report → Reset to default brings the original back.'}
+          </Txt>
+        ) : null}
         {editDefs.length ? (
           <Txt size={12} muted style={{ marginTop: spacing.sm }}>
             {isList

@@ -50,6 +50,15 @@ The phone app (not the website) uploads only if `EXPO_PUBLIC_ACTIVITY_URL` is se
 - **Filters:** one person, **Problems only** (refused changes, conflicts, failures), or a search for a folder #, column name or error text.
 - **Export Excel** saves what is shown, for sharing or keeping.
 
+## Shared reports (same database)
+
+The same database also holds reports people share (`/api/reports`). No extra setup is needed.
+
+- Open your report → **Edit report** → **4. Who can see it**: Only me, Everyone in the company, or Chosen people (email addresses).
+- They see it under **Reports → Shared with me**. Each person sees the PO lines they can open in SharePoint.
+- Only the person who shared a report can change or delete it. Others can use **Copy and change** to make their own version.
+- **Default reports** (Data checks) can be changed with **Edit report**. The change is saved on that device only; **Reset to default** brings the original back.
+
 ## Notes
 
 - The database grows by about two events per edit. The free Cloudflare D1 plan holds 5 GB, which is millions of events.
