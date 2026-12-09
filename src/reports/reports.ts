@@ -209,7 +209,7 @@ export function missingCheckDefs(report: Report, schema: Schema): FieldDef[] {
 /** Group titles A–Z, blank ("Not assigned") last. */
 function compareGroup(a: string, b: string): number {
   if (!a !== !b) return a ? -1 : 1;
-  return a.localeCompare(b, undefined, { sensitivity: 'base' });
+  return a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
 }
 
 export const UNASSIGNED = 'Not assigned';

@@ -126,10 +126,20 @@ export function Chip({ label, active, onPress }: { label: string; active?: boole
 
 /**
  * A row of chips. On the website it wraps onto more lines, because a mouse wheel
- * cannot scroll sideways; on phones it scrolls sideways to save space.
+ * cannot scroll sideways; past about three rows it scrolls up and down inside a box. On phones it scrolls
+ * sideways to save space.
  */
+const CHIP_ROWS_MAX_HEIGHT = 124;
+
 export function ChipRow({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
-  if (Platform.OS === 'web') return <View style={[styles.chipWrap, style]}>{children}</View>;
+  if (Platform.OS === 'web') {
+    // At most about three rows; more chips scroll inside the box.
+    return (
+      <ScrollView style={[{ maxHeight: CHIP_ROWS_MAX_HEIGHT }, style]} contentContainerStyle={styles.chipWrap} showsVerticalScrollIndicator nestedScrollEnabled>
+        {children}
+      </ScrollView>
+    );
+  }
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={style}>
       {children}
