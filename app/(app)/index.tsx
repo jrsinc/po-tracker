@@ -4,6 +4,8 @@ import { memo, useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import { FolderLink } from '../../src/components/FolderLink';
 import { afterLocalChange } from '../../src/services/coordinator';
+import { blankValues, copyValues, NewTableRow, type DraftRow } from '../../src/components/NewTableRow';
+import { handOffForm } from '../../src/components/formHandoff';
 import { EditableRow, editCellWidth, ROW_ACTIONS_W, ROW_LINK_W, ROW_SERIAL_W, type TableColumn } from '../../src/components/EditableRow';
 import { StatusPill } from '../../src/components/fieldGrid';
 import { ColumnFilterModal } from '../../src/components/ColumnFilterModal';
@@ -125,6 +127,8 @@ export default function POList() {
   const [columnsLoaded, setColumnsLoaded] = useState(false);
   /** Labels of SharePoint columns just added to the table (shown in a notice). */
   const [addedColumns, setAddedColumns] = useState<string[]>([]);
+  /** Lines being added in the table, not saved yet. */
+  const [drafts, setDrafts] = useState<DraftRow[]>([]);
 
   // Restore this device's list preferences.
   useEffect(() => {
@@ -311,6 +315,9 @@ export default function POList() {
   const activeFilters = Object.values(filters).reduce((n, v) => n + (v?.length ? 1 : 0), 0);
   const conditionCount = activeConditionCount(conditions, schema);
   const colFilterCount = activeColumnFilterCount(colFilters);
+  const addDraft = (afterLocalId: string | null, initial: DraftRow['initial']) =>
+    setDrafts((d) => [...d, { key: `draft-${Date.now()}-${d.length}`, afterLocalId, initial }]);
+  const dropDraft = (key: string) => setDrafts((d) => d.filter((x) => x.key !== key));
   const openItem = (localId: string) => router.push({ pathname: '/po/[id]', params: { id: localId } });
   const emptyList = items.loading ? undefined : <EmptyState title="No matching POs" message="Try a different search or clear the filters." />;
   const headerCtx: HeaderCtx = {
@@ -435,6 +442,18 @@ export default function POList() {
         <Chip label="Folders" active={view === 'folders'} onPress={() => setView('folders')} />
         <Chip label="Cards" active={view === 'cards'} onPress={() => setView('cards')} />
         <Chip label="Table" active={view === 'table'} onPress={() => setView('table')} />
+        {schema ? (
+          <Button
+            compact
+            kind="secondary"
+            title="+ Add line in table"
+            style={{ marginLeft: spacing.sm }}
+            onPress={() => {
+              setView('table');
+              addDraft(null, blankValues(schema));
+            }}
+          />
+        ) : null}
       </View>
       {view !== 'cards' ? (
         <Txt muted size={11} style={{ marginTop: 6 }}>
@@ -492,6 +511,13 @@ export default function POList() {
     if (view === 'table') {
       const tableCols: TableColumn[] = columnDefs.map((d) => ({ def: d, width: editCellWidth({ def: d, width: columnWidth(d) }) }));
       const tableWidth = ROW_SERIAL_W + ROW_LINK_W + ROW_ACTIONS_W + tableCols.reduce((n, c) => n + c.width, 0) + 2 * spacing.md + 2 * spacing.lg;
+      // New lines sit at the top, or right under the line they were copied from.
+      type Entry = { type: 'row'; item: LocalItem; index: number } | { type: 'draft'; draft: DraftRow };
+      const entries: Entry[] = drafts.filter((d) => !d.afterLocalId || !shownRows.some((r) => r.localId === d.afterLocalId)).map((draft) => ({ type: 'draft', draft }));
+      shownRows.forEach((item, index) => {
+        entries.push({ type: 'row', item, index });
+        for (const draft of drafts) if (draft.afterLocalId === item.localId) entries.push({ type: 'draft', draft });
+      });
       content = (
         <View style={{ flex: 1 }}>
           <View style={{ maxWidth: 1100, width: '100%', alignSelf: 'center' }}>{header}</View>
@@ -516,25 +542,47 @@ export default function POList() {
                 </Txt>
               </View>
               <FlatList
-                data={shownRows}
-                keyExtractor={(i) => i.localId}
+                data={entries}
+                keyExtractor={(e) => (e.type === 'row' ? e.item.localId : e.draft.key)}
                 refreshControl={refresh}
-                renderItem={({ item, index }) => (
+                renderItem={({ item: entry }) =>
+                  entry.type === 'draft' ? (
+                    <NewTableRow
+                      draft={entry.draft}
+                      columns={tableCols}
+                      schema={schema}
+                      ctx={ctx}
+                      people={people.data ?? []}
+                      onCancel={() => dropDraft(entry.draft.key)}
+                      onOpenForm={(values) => {
+                        dropDraft(entry.draft.key);
+                        handOffForm(values);
+                        router.push('/po/new');
+                      }}
+                      onCreate={async (fields) => {
+                        await services.engine.createItem(fields);
+                        dropDraft(entry.draft.key);
+                        afterLocalChange(services);
+                      }}
+                    />
+                  ) : (
                   <EditableRow
-                    item={item}
-                    serial={serialOf(index, shownRows.length)}
+                    item={entry.item}
+                    serial={serialOf(entry.index, shownRows.length)}
                     columns={tableCols}
                     schema={schema}
                     ctx={ctx}
                     people={people.data ?? []}
                     folderLinkDef={schema.bySemantic.folder}
-                    onOpen={() => openItem(item.localId)}
+                    onOpen={() => openItem(entry.item.localId)}
+                    onCopy={() => addDraft(entry.item.localId, copyValues(entry.item, columnDefs, schema, ctx))}
                     onSave={async (patch) => {
-                      await services.engine.updateItem(item.localId, patch);
+                      await services.engine.updateItem(entry.item.localId, patch);
                       afterLocalChange(services);
                     }}
                   />
-                )}
+                  )
+                }
                 ListEmptyComponent={emptyList}
                 contentContainerStyle={{ paddingBottom: 96 }}
                 initialNumToRender={30}

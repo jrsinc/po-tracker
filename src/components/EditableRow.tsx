@@ -18,7 +18,7 @@ export interface TableColumn {
 }
 
 export const ROW_SERIAL_W = 52;
-export const ROW_ACTIONS_W = 168;
+export const ROW_ACTIONS_W = 200;
 export const ROW_LINK_W = 64;
 
 /** Column width that also fits the edit control, so the row keeps its layout while editing. */
@@ -43,6 +43,7 @@ export const EditableRow = memo(function EditableRow({
   folderLinkDef,
   onOpen,
   onSave,
+  onCopy,
 }: {
   item: LocalItem;
   serial: number;
@@ -54,6 +55,8 @@ export const EditableRow = memo(function EditableRow({
   folderLinkDef?: FieldDef;
   onOpen: () => void;
   onSave: (patch: Record<string, unknown>) => Promise<void>;
+  /** Adds a new line below, copied from this one. */
+  onCopy?: () => void;
 }) {
   const t = useTheme();
   const initial = useMemo(() => formFromFields(item.fields, schema, ctx), [item.fields, schema, ctx]);
@@ -178,6 +181,20 @@ export const EditableRow = memo(function EditableRow({
             </Txt>
           </Pressable>
         )}
+        {onCopy && !editing ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Copy line ${serial} as a new line`}
+            onPress={onCopy}
+            hitSlop={6}
+            style={({ pressed }) => [s.editBtn, { borderColor: t.border, backgroundColor: pressed ? t.chip : t.card }]}
+          >
+            <Ionicons name="copy-outline" size={15} color={t.primary} />
+            <Txt size={13} weight="600" color={t.primary}>
+              Copy
+            </Txt>
+          </Pressable>
+        ) : null}
         {item.dirty && !editing ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }} accessible accessibilityLabel="Not synced yet">
             <Ionicons name="cloud-upload-outline" size={14} color={t.warning} />

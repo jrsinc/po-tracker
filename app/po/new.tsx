@@ -1,4 +1,7 @@
 import { useRouter } from 'expo-router';
+import { useState } from 'react';
+import { takeHandedOffForm } from '../../src/components/formHandoff';
+import { blankValues } from '../../src/components/NewTableRow';
 import { POForm } from '../../src/components/POForm';
 import { EmptyState, ErrorState, LoadingState } from '../../src/components/ui';
 import { getConfig } from '../../src/config/env';
@@ -10,6 +13,8 @@ export default function NewPO() {
   const router = useRouter();
   const services = useServices();
 
+  // Values typed in the table's new line, when "Full form" was used (taken once).
+  const [handed] = useState(takeHandedOffForm);
   const state = useAsync(async () => {
     const schema = await services.engine.getSchema();
     const people = await services.store.people.all();
@@ -21,8 +26,7 @@ export default function NewPO() {
   const { schema, people } = state.data!;
   if (!schema) return <EmptyState title="Columns not loaded yet" message="Sync once while online to load the SharePoint columns." />;
 
-  const initial: FormValues = {};
-  for (const f of schema.fields) initial[f.name] = f.kind === 'boolean' ? false : f.kind === 'multichoice' ? [] : '';
+  const initial: FormValues = { ...blankValues(schema), ...(handed ?? {}) };
 
   return (
     <POForm
