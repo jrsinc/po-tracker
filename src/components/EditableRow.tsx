@@ -18,7 +18,7 @@ export interface TableColumn {
 }
 
 export const ROW_SERIAL_W = 52;
-export const ROW_ACTIONS_W = 200;
+export const ROW_ACTIONS_W = 300;
 export const ROW_LINK_W = 64;
 
 /** Column width that also fits the edit control, so the row keeps its layout while editing. */
@@ -44,6 +44,9 @@ export const EditableRow = memo(function EditableRow({
   onOpen,
   onSave,
   onCopy,
+  onInsert,
+  onPaste,
+  copied,
 }: {
   item: LocalItem;
   serial: number;
@@ -55,8 +58,14 @@ export const EditableRow = memo(function EditableRow({
   folderLinkDef?: FieldDef;
   onOpen: () => void;
   onSave: (patch: Record<string, unknown>) => Promise<void>;
-  /** Adds a new line below, copied from this one. */
+  /** Copies this line so it can be pasted below any line. */
   onCopy?: () => void;
+  /** Adds an empty line right below this one. */
+  onInsert?: () => void;
+  /** Pastes the copied line right below this one (shown only while a line is copied). */
+  onPaste?: () => void;
+  /** This is the line that is copied now. */
+  copied?: boolean;
 }) {
   const t = useTheme();
   const initial = useMemo(() => formFromFields(item.fields, schema, ctx), [item.fields, schema, ctx]);
@@ -181,20 +190,11 @@ export const EditableRow = memo(function EditableRow({
             </Txt>
           </Pressable>
         )}
-        {onCopy && !editing ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Copy line ${serial} as a new line`}
-            onPress={onCopy}
-            hitSlop={6}
-            style={({ pressed }) => [s.editBtn, { borderColor: t.border, backgroundColor: pressed ? t.chip : t.card }]}
-          >
-            <Ionicons name="copy-outline" size={15} color={t.primary} />
-            <Txt size={13} weight="600" color={t.primary}>
-              Copy
-            </Txt>
-          </Pressable>
+        {!editing && onInsert ? <RowAction icon="add-circle-outline" label="Insert" a11y={`Insert an empty line below line ${serial}`} onPress={onInsert} /> : null}
+        {!editing && onCopy ? (
+          <RowAction icon={copied ? 'checkmark-circle' : 'copy-outline'} label={copied ? 'Copied' : 'Copy'} a11y={`Copy line ${serial}`} onPress={onCopy} active={copied} />
         ) : null}
+        {!editing && onPaste ? <RowAction icon="clipboard-outline" label="Paste" a11y={`Paste the copied line below line ${serial}`} onPress={onPaste} /> : null}
         {item.dirty && !editing ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }} accessible accessibilityLabel="Not synced yet">
             <Ionicons name="cloud-upload-outline" size={14} color={t.warning} />
@@ -212,6 +212,36 @@ export const EditableRow = memo(function EditableRow({
     </View>
   );
 });
+
+function RowAction({
+  icon,
+  label,
+  a11y,
+  onPress,
+  active,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  a11y: string;
+  onPress: () => void;
+  active?: boolean;
+}) {
+  const t = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={a11y}
+      onPress={onPress}
+      hitSlop={6}
+      style={({ pressed }) => [s.editBtn, { borderColor: active ? t.primary : t.border, backgroundColor: pressed || active ? t.chip : t.card }]}
+    >
+      <Ionicons name={icon} size={15} color={t.primary} />
+      <Txt size={13} weight="600" color={t.primary}>
+        {label}
+      </Txt>
+    </Pressable>
+  );
+}
 
 const s = StyleSheet.create({
   tr: { flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingHorizontal: spacing.md },

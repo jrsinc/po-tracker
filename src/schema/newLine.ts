@@ -32,6 +32,17 @@ export function copyValues(item: LocalItem, shown: FieldDef[], schema: Schema, c
   return out;
 }
 
+/** Values for an empty line inserted below `item`: blank, but in the same PO (Folder # and Customer kept). */
+export function insertValues(item: LocalItem, schema: Schema, ctx: ValueContext): FormValues {
+  const from = formFromFields(item.fields, schema, ctx);
+  const out = blankValues(schema);
+  for (const k of ['folder', 'customer'] as const) {
+    const d = schema.bySemantic[k];
+    if (d && !d.readOnly) out[d.name] = from[d.name] ?? null;
+  }
+  return out;
+}
+
 /** Problems that stop the new line from being saved: required columns not shown, and invalid values. */
 export function draftProblems(values: FormValues, schema: Schema, shown: FieldDef[]): { cell: Record<string, string>; hidden: string[] } {
   const errs = validateForm(values, schema);
@@ -43,4 +54,12 @@ export function draftProblems(values: FormValues, schema: Schema, shown: FieldDe
     else hidden.push(schema.byName[name]?.label ?? name);
   }
   return { cell, hidden };
+}
+
+/** Short name of a line for messages, e.g. "Folder 335, line 2". */
+export function lineLabel(item: LocalItem, schema: Schema, ctx: ValueContext): string {
+  const v = formFromFields(item.fields, schema, ctx);
+  const folder = schema.bySemantic.folder ? String(v[schema.bySemantic.folder.name] ?? '').trim() : '';
+  const line = schema.bySemantic.line ? String(v[schema.bySemantic.line.name] ?? '').trim() : '';
+  return [folder && `Folder ${folder}`, line && `line ${line}`].filter(Boolean).join(', ') || 'Line';
 }

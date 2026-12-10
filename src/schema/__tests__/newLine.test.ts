@@ -1,7 +1,7 @@
 import { SAMPLE_COLUMNS } from '../../testing/fakeList';
 import type { LocalItem } from '../../db/repositories/items';
 import { buildSchema } from '../columnMapper';
-import { blankValues, copyValues, draftProblems } from '../newLine';
+import { blankValues, copyValues, draftProblems, insertValues, lineLabel } from '../newLine';
 import { formToGraphCreate } from '../values';
 
 const schema = buildSchema([...SAMPLE_COLUMNS, { name: 'AWB', displayName: 'Outbound AWB #', text: {}, required: true }]);
@@ -33,5 +33,14 @@ describe('new line in the table', () => {
     expect(draftProblems(blank, schema, [def('AWB')]).cell.AWB).toMatch(/required/);
     expect(draftProblems(blank, schema, [def('Status')]).hidden).toEqual(['Outbound AWB #']);
     expect(draftProblems({ ...blank, AWB: 'X', _x0077_tp0: 'abc' }, schema, [def('_x0077_tp0')]).cell._x0077_tp0).toMatch(/number/);
+  });
+
+  it('inserts an empty line in the same PO', () => {
+    const v = insertValues(item, schema, ctx);
+    expect(v.Title).toBe('901');
+    expect(v.Customer).toBe('Rigen Pharma');
+    expect(v._x0077_tp0).toBe('');
+    expect(v.Status).toBe('');
+    expect(lineLabel(item, schema, ctx)).toBe('Folder 901, line 3');
   });
 });

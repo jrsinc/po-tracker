@@ -5,6 +5,7 @@ import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput,
 import { FolderLink } from '../../src/components/FolderLink';
 import { afterLocalChange } from '../../src/services/coordinator';
 import { blankValues, copyValues, NewTableRow, type DraftRow } from '../../src/components/NewTableRow';
+import { insertValues, lineLabel } from '../../src/schema/newLine';
 import { handOffForm } from '../../src/components/formHandoff';
 import { EditableRow, editCellWidth, ROW_ACTIONS_W, ROW_LINK_W, ROW_SERIAL_W, type TableColumn } from '../../src/components/EditableRow';
 import { StatusPill } from '../../src/components/fieldGrid';
@@ -129,6 +130,8 @@ export default function POList() {
   const [addedColumns, setAddedColumns] = useState<string[]>([]);
   /** Lines being added in the table, not saved yet. */
   const [drafts, setDrafts] = useState<DraftRow[]>([]);
+  /** The line copied with "Copy", ready to paste below any line. */
+  const [copied, setCopied] = useState<{ localId: string; label: string; values: DraftRow['initial'] } | null>(null);
 
   // Restore this device's list preferences.
   useEffect(() => {
@@ -347,6 +350,17 @@ export default function POList() {
           tone="danger"
           text={`${status.conflicts} change${status.conflicts === 1 ? '' : 's'} conflict with SharePoint.`}
           action={<Button compact kind="ghost" title="Resolve" onPress={() => router.push('/sync')} />}
+        />
+      ) : null}
+      {copied && view === 'table' ? (
+        <Banner
+          text={`${copied.label} copied. Click Paste on any line to add a copy right below it.`}
+          action={
+            <View style={{ flexDirection: 'row', gap: 4 }}>
+              <Button compact kind="secondary" title="Paste at top" onPress={() => addDraft(null, { ...copied.values })} />
+              <Button compact kind="ghost" title="Done" onPress={() => setCopied(null)} />
+            </View>
+          }
         />
       ) : null}
       <View style={[s.search, { backgroundColor: t.inputBg, borderColor: t.border }]}>
@@ -575,7 +589,16 @@ export default function POList() {
                     people={people.data ?? []}
                     folderLinkDef={schema.bySemantic.folder}
                     onOpen={() => openItem(entry.item.localId)}
-                    onCopy={() => addDraft(entry.item.localId, copyValues(entry.item, columnDefs, schema, ctx))}
+                    copied={copied?.localId === entry.item.localId}
+                    onCopy={() =>
+                      setCopied(
+                        copied?.localId === entry.item.localId
+                          ? null
+                          : { localId: entry.item.localId, label: lineLabel(entry.item, schema, ctx), values: copyValues(entry.item, columnDefs, schema, ctx) },
+                      )
+                    }
+                    onPaste={copied ? () => addDraft(entry.item.localId, { ...copied.values }) : undefined}
+                    onInsert={() => addDraft(entry.item.localId, insertValues(entry.item, schema, ctx))}
                     onSave={async (patch) => {
                       await services.engine.updateItem(entry.item.localId, patch);
                       afterLocalChange(services);
