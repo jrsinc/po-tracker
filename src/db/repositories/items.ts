@@ -111,6 +111,19 @@ export class ItemsRepo {
     return (await this.db.all<Row>('SELECT * FROM items')).map(fromRow);
   }
 
+  /** Lines with a non-empty value, per column (for telling same-named columns apart). */
+  async filledCounts(names: string[]): Promise<Record<string, number>> {
+    const out: Record<string, number> = {};
+    for (const n of names) {
+      const r = await this.db.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM items WHERE COALESCE(CAST(json_extract(fields_json, ?) AS TEXT), '') NOT IN ('', '[]', 'false')",
+        [jsonPath(n)],
+      );
+      out[n] = r?.n ?? 0;
+    }
+    return out;
+  }
+
   async count(): Promise<number> {
     return (await this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM items'))?.n ?? 0;
   }

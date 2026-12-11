@@ -16,7 +16,7 @@ import { describeReport, groupReport, newReportId, reportCsv, runReport, type Re
 import { printReport, saveFile, XLSX_MIME } from '../../src/reports/saveFile';
 import { describeShareWith } from '../../src/reports/sharedReports';
 import { useReports } from '../../src/reports/useReports';
-import type { FieldDef } from '../../src/schema/columnMapper';
+import { preferFilledTwins, type FieldDef } from '../../src/schema/columnMapper';
 import { afterLocalChange } from '../../src/services/coordinator';
 
 /** Read-only identity columns at the left of every report table. */
@@ -87,7 +87,7 @@ export default function ReportScreen() {
   // A grouped report is a working list (e.g. the daily meeting), not a "needs fixing" check.
   const isList = !!report.groupBy;
   const shownCount = only ? (groups.find((g) => g.key === only)?.rows.length ?? 0) : rows.length;
-  const editDefs = report.columns.map((n) => schema.byName[n]).filter((d): d is FieldDef => !!d && d.name !== report.groupBy);
+  const editDefs = preferFilledTwins(report.columns, schema).map((n) => schema.byName[n]).filter((d): d is FieldDef => !!d && d.name !== report.groupBy);
   const identity = IDENTITY.map((c) => ({ ...c, def: schema.bySemantic[c.key] })).filter(
     (c): c is typeof c & { def: FieldDef } => !!c.def && !editDefs.includes(c.def) && c.def.name !== report.groupBy,
   );

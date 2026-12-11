@@ -18,7 +18,7 @@ import { Badge, Banner, Button, Chip, ChipRow, EmptyState, ErrorState, LoadingSt
 import { FILTER_KEYS, type SemanticKey } from '../../src/config/schemaGroups';
 import type { ItemQuery, LocalItem } from '../../src/db/repositories/items';
 import { useAsync, useDataVersion, useSchema, useServices, useSyncStatus } from '../../src/hooks/services';
-import type { FieldDef, Schema } from '../../src/schema/columnMapper';
+import { preferFilledTwins, type FieldDef, type Schema } from '../../src/schema/columnMapper';
 import {
   activeColumnFilterCount,
   applyColumnFilters,
@@ -225,7 +225,7 @@ export default function POList() {
 
   const columnDefs: FieldDef[] = useMemo(() => {
     if (!schema) return [];
-    const names = (columnsState ?? defaultColumns).filter((n) => schema.byName[n]);
+    const names = preferFilledTwins((columnsState ?? defaultColumns).filter((n) => schema.byName[n]), schema);
     return names.map((n) => schema.byName[n]!);
   }, [schema, columnsState, defaultColumns]);
 

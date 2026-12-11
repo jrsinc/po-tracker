@@ -1,6 +1,6 @@
 import type { SemanticKey } from '../config/schemaGroups';
 import type { LocalItem } from '../db/repositories/items';
-import type { FieldDef, Schema } from '../schema/columnMapper';
+import { preferFilledTwins, type FieldDef, type Schema } from '../schema/columnMapper';
 import { describeConditions, isComplete, matchesConditions, type Condition, type ConditionSet, type Op } from '../schema/conditions';
 import { displayValue, isEmpty, readRaw, type ValueContext } from '../schema/values';
 
@@ -203,7 +203,7 @@ export function describeReport(report: Report, schema: Schema, ctx: ValueContext
 
 /** Columns checked by "only lines with an empty cell": the report's editable columns. */
 export function missingCheckDefs(report: Report, schema: Schema): FieldDef[] {
-  return report.columns.map((n) => schema.byName[n]).filter((d): d is FieldDef => !!d && !d.readOnly && d.name !== report.groupBy);
+  return preferFilledTwins(report.columns, schema).map((n) => schema.byName[n]).filter((d): d is FieldDef => !!d && !d.readOnly && d.name !== report.groupBy);
 }
 
 /** Group titles A–Z, blank ("Not assigned") last. */
@@ -243,7 +243,7 @@ export function groupReport(rows: LocalItem[], report: Report, schema: Schema, c
 /** Export columns: group column, identity columns, then the report's columns. */
 export function reportDefs(report: Report, schema: Schema): FieldDef[] {
   const identity = IDENTITY_KEYS.map((k) => schema.bySemantic[k]).filter((d): d is NonNullable<typeof d> => !!d);
-  const extra = report.columns.map((n) => schema.byName[n]).filter((d): d is NonNullable<typeof d> => !!d && !identity.includes(d));
+  const extra = preferFilledTwins(report.columns, schema).map((n) => schema.byName[n]).filter((d): d is NonNullable<typeof d> => !!d && !identity.includes(d));
   const groupDef = report.groupBy ? schema.byName[report.groupBy] : undefined;
   return [...(groupDef ? [groupDef] : []), ...identity.filter((d) => d !== groupDef), ...extra.filter((d) => d !== groupDef)];
 }

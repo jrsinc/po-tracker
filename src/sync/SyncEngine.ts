@@ -4,7 +4,7 @@ import { normalizeEtag } from '../graph/etag';
 import { GraphError } from '../graph/http';
 import type { ListClient } from '../graph/lists';
 import type { FieldValues } from '../graph/types';
-import { buildSchema, type Schema } from '../schema/columnMapper';
+import { buildSchema, duplicateColumnNames, type Schema } from '../schema/columnMapper';
 import { buildIndexer } from '../schema/search';
 import type { SyncContext } from './context';
 import { resolveConflict, getConflictView, type Resolution } from './conflicts';
@@ -59,11 +59,17 @@ export class SyncEngine {
     this.schema = null;
   }
 
+  /** Filled-line counts for same-named columns, so the one holding data gets the plain name. */
+  private async twinCounts(columns: Parameters<typeof buildSchema>[0]): Promise<Record<string, number>> {
+    const names = duplicateColumnNames(columns);
+    return names.length ? this.deps.store.items.filledCounts(names) : {};
+  }
+
   /** Schema from the local cache (works offline). */
   async getSchema(): Promise<Schema | null> {
     if (!this.schema) {
       const cols = await this.deps.store.columns.all();
-      this.schema = cols.length ? buildSchema(cols) : null;
+      this.schema = cols.length ? buildSchema(cols, undefined, await this.twinCounts(cols)) : null;
       this.names = await this.deps.store.people.nameMap();
     }
     return this.schema;
@@ -108,7 +114,7 @@ export class SyncEngine {
       }
     }
     const beforeNames = current?.fields.map((f) => f.name) ?? [];
-    this.schema = buildSchema(columns);
+    this.schema = buildSchema(columns, undefined, await this.twinCounts(columns));
     await store.syncState.set(SYNC_KEYS.lastSchemaSync, String(this.now()));
 
     const added = current ? this.schema.fields.filter((f) => !beforeNames.includes(f.name)) : [];

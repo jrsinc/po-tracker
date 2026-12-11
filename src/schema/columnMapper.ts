@@ -38,6 +38,10 @@ export interface FieldDef {
   groupKey: string;
   order: number;
   semantic?: SemanticKey;
+  /** Other columns with the same display name (SharePoint allows duplicates). */
+  twins?: string[];
+  /** Lines that have a value in this column; set only for columns that have twins. */
+  filled?: number;
 }
 
 export interface FieldGroup {
@@ -124,15 +128,69 @@ export function isUserColumn(c: ColumnDefinition): boolean {
   return true;
 }
 
+/** Internal names of columns whose display name is used more than once. */
+export function duplicateColumnNames(columns: ColumnDefinition[]): string[] {
+  const usable = columns.filter(isUserColumn);
+  const n = new Map<string, number>();
+  for (const c of usable) n.set(normaliseName(c.displayName), (n.get(normaliseName(c.displayName)) ?? 0) + 1);
+  return usable.filter((c) => (n.get(normaliseName(c.displayName)) ?? 0) > 1).map((c) => c.name);
+}
+
+/** Within each set of same-named columns, the one with the most filled lines goes first (stable otherwise). */
+function orderTwinsByData(defs: FieldDef[], filled: Record<string, number>): FieldDef[] {
+  const sets = new Map<string, FieldDef[]>();
+  for (const d of defs) {
+    const k = normaliseName(d.displayName);
+    sets.set(k, [...(sets.get(k) ?? []), d]);
+  }
+  const ranked = new Map<string, FieldDef[]>();
+  for (const [k, set] of sets) {
+    if (set.length < 2) continue;
+    for (const d of set) {
+      d.twins = set.filter((x) => x !== d).map((x) => x.name);
+      d.filled = filled[d.name] ?? 0;
+    }
+    ranked.set(k, [...set].sort((a, b) => (b.filled ?? 0) - (a.filled ?? 0)));
+  }
+  // Same slots in the column order, refilled in ranked order.
+  const used = new Map<string, number>();
+  return defs.map((d) => {
+    const set = ranked.get(normaliseName(d.displayName));
+    if (!set) return d;
+    const i = used.get(normaliseName(d.displayName)) ?? 0;
+    used.set(normaliseName(d.displayName), i + 1);
+    return set[i]!;
+  });
+}
+
+/**
+ * Column names to show, with an empty duplicate replaced by its same-named twin that has data
+ * (so a saved column choice keeps working when the data lives in the other column).
+ */
+export function preferFilledTwins(names: string[], schema: Schema): string[] {
+  const out: string[] = [];
+  for (const n of names) {
+    const d = schema.byName[n];
+    let pick = n;
+    if (d?.twins && !d.filled) {
+      const twin = d.twins.find((x) => (schema.byName[x]?.filled ?? 0) > 0 && !names.includes(x) && !out.includes(x));
+      if (twin) pick = twin;
+    }
+    if (!out.includes(pick)) out.push(pick);
+  }
+  return out;
+}
+
 /**
  * Builds the app schema from the Graph column definitions.
  * - Matches columns to groups by display name (aliases in schemaGroups.ts).
- * - Columns sharing a display name are each kept, labelled "Name (2)" etc.
+ * - Columns sharing a display name are each kept, labelled "Name (2)" etc. With `filled`
+ *   (lines with a value, per column), the one holding data comes first and gets the plain name.
  * - Anything unmatched goes to "Other", in schema order.
  */
-export function buildSchema(columns: ColumnDefinition[], groups: GroupSpec[] = FIELD_GROUPS): Schema {
+export function buildSchema(columns: ColumnDefinition[], groups: GroupSpec[] = FIELD_GROUPS, filled: Record<string, number> = {}): Schema {
   const usable = columns.filter(isUserColumn);
-  const defs = usable.map(toFieldDef);
+  const defs = orderTwinsByData(usable.map(toFieldDef), filled);
   const assigned = new Set<number>();
   const outGroups: FieldGroup[] = [];
   const bySemantic: Partial<Record<SemanticKey, FieldDef>> = {};

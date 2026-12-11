@@ -1,6 +1,6 @@
 import { parseConfig, ConfigError } from '../../config/env';
 import { SAMPLE_COLUMNS } from '../../testing/fakeList';
-import { buildSchema } from '../columnMapper';
+import { buildSchema, duplicateColumnNames, preferFilledTwins } from '../columnMapper';
 import { daysBetween, isoToYmd, parseExpiry, ymdToIso } from '../dates';
 import { diffToGraph, displayValue, formFromFields, validateForm } from '../values';
 
@@ -24,6 +24,19 @@ describe('buildSchema', () => {
     expect(psc.map((f) => f.name)).toEqual(['ProductSourceCountry', 'ProductSourceCountry0']);
     expect(psc.map((f) => f.label)).toEqual(['Product Source Country', 'Product Source Country (2)']);
     expect(new Set(psc.map((f) => f.groupKey))).toEqual(new Set(['product']));
+  });
+
+  it('gives the plain name to the same-named column that holds data', () => {
+    const cols = SAMPLE_COLUMNS;
+    expect(duplicateColumnNames(cols)).toEqual(['ProductSourceCountry', 'ProductSourceCountry0']);
+    const ranked = buildSchema(cols, undefined, { ProductSourceCountry: 0, ProductSourceCountry0: 40 });
+    const psc = ranked.fields.filter((f) => f.displayName === 'Product Source Country');
+    expect(psc.map((f) => f.name)).toEqual(['ProductSourceCountry0', 'ProductSourceCountry']);
+    expect(psc.map((f) => f.label)).toEqual(['Product Source Country', 'Product Source Country (2)']);
+    expect(ranked.byName.ProductSourceCountry0?.twins).toEqual(['ProductSourceCountry']);
+    // A saved column choice pointing at the empty one shows the one with data instead.
+    expect(preferFilledTwins(['Title', 'ProductSourceCountry'], ranked)).toEqual(['Title', 'ProductSourceCountry0']);
+    expect(preferFilledTwins(['ProductSourceCountry', 'ProductSourceCountry0'], ranked)).toEqual(['ProductSourceCountry', 'ProductSourceCountry0']);
   });
 
   it('puts unknown columns in Other and skips hidden/system/read-only columns', () => {
